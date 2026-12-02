@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { motion, AnimatePresence } from 'framer-motion';
@@ -72,6 +72,22 @@ const superAdminOnlyPath = (pathname: string) =>
   ['/admin/users', '/admin/stores']
     .some((prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`));
 
+const dropdownForPath = (pathname: string): string | null => {
+  if (pathname.startsWith('/admin/barcode')) return '/admin/barcode';
+  if (['/admin/products', '/admin/brands', '/admin/categories', '/admin/units']
+    .some((route) => pathname === route || pathname.startsWith(`${route}/`))) {
+    return '/admin/products';
+  }
+  if (['/admin/inventory', '/admin/stock-reconciliation']
+    .some((route) => pathname === route || pathname.startsWith(`${route}/`))) {
+    return '/admin/inventory';
+  }
+  if (pathname === '/admin/reports' || pathname.startsWith('/admin/sales')) {
+    return '/admin/sales';
+  }
+  return null;
+};
+
 export default function AdminLayout({
   children,
 }: {
@@ -82,6 +98,8 @@ export default function AdminLayout({
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const [langMenuOpen, setLangMenuOpen] = useState(false);
+  const [openDropdownId, setOpenDropdownId] = useState<string | null>(() => dropdownForPath(pathname));
+  const skipRouteDropdownExpansion = useRef(false);
   const { theme, setTheme } = useTheme();
   const [mounted, setMounted] = useState(false);
   const { user, profile, isLoading: isAuthLoading, profileError } = useAuth();
@@ -278,21 +296,19 @@ export default function AdminLayout({
     .flatMap((item) => [item, ...(item.children ?? [])])
     .sort((left, right) => right.href.length - left.href.length)
     .find((item) => pathname === item.href || pathname.startsWith(item.href + '/'));
-  const barcodeExpanded = pathname.startsWith('/admin/barcode');
-  const [barcodeOpen, setBarcodeOpen] = useState(false);
-  useEffect(() => { if (barcodeExpanded) setBarcodeOpen(true); }, [barcodeExpanded]);
-  const productExpanded = ['/admin/products', '/admin/brands', '/admin/categories', '/admin/units']
-    .some((route) => pathname === route || pathname.startsWith(`${route}/`));
-  const [productOpen, setProductOpen] = useState(productExpanded);
-  useEffect(() => { if (productExpanded) setProductOpen(true); }, [pathname, productExpanded]);
-  const inventoryExpanded = ['/admin/inventory', '/admin/stock-reconciliation']
-    .some((route) => pathname === route || pathname.startsWith(`${route}/`));
-  const [inventoryOpen, setInventoryOpen] = useState(inventoryExpanded);
-  useEffect(() => { if (inventoryExpanded) setInventoryOpen(true); }, [pathname, inventoryExpanded]);
-  const salesExpanded = pathname === '/admin/reports'
-    || pathname.startsWith('/admin/sales');
-  const [salesOpen, setSalesOpen] = useState(salesExpanded);
-  useEffect(() => { if (salesExpanded) setSalesOpen(true); }, [pathname, salesExpanded]);
+  useEffect(() => {
+    if (skipRouteDropdownExpansion.current) {
+      skipRouteDropdownExpansion.current = false;
+      return;
+    }
+    setOpenDropdownId(dropdownForPath(pathname));
+  }, [pathname]);
+
+  const handleNavigationClick = (href: string) => {
+    skipRouteDropdownExpansion.current = pathname !== href;
+    setOpenDropdownId(null);
+    setSidebarOpen(false);
+  };
 
   const switchLanguage = (newLocale: Locale) => {
     setLocale(newLocale);
@@ -341,7 +357,7 @@ export default function AdminLayout({
         }`}
       >
         <div className="flex items-center justify-between h-16 px-5 border-b border-border">
-          <Link href="/" className="flex items-center gap-3">
+          <Link href="/" onClick={() => handleNavigationClick('/')} className="flex items-center gap-3">
             <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-slate-800 to-black flex items-center justify-center shadow-lg shadow-slate-800/20">
               <Shirt className="w-5 h-5 text-amber-400" />
             </div>
@@ -364,24 +380,11 @@ export default function AdminLayout({
               ? item.children.some((child) => pathname === child.href || pathname.startsWith(child.href + '/'))
               : pathname.startsWith(item.href + '/'));
             if (item.children) {
-              const submenuOpen = item.href === '/admin/products'
-                ? productOpen
-                : item.href === '/admin/inventory'
-                  ? inventoryOpen
-                  : item.href === '/admin/barcode'
-                    ? barcodeOpen
-                    : salesOpen;
-              const setSubmenuOpen = item.href === '/admin/products'
-                ? setProductOpen
-                : item.href === '/admin/inventory'
-                  ? setInventoryOpen
-                  : item.href === '/admin/barcode'
-                    ? setBarcodeOpen
-                    : setSalesOpen;
+              const submenuOpen = openDropdownId === item.href;
               return (
                 <div key={item.href}>
                   <button
-                    onClick={() => setSubmenuOpen(!submenuOpen)}
+                    onClick={() => setOpenDropdownId(submenuOpen ? null : item.href)}
                     aria-expanded={submenuOpen}
                     className={`flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-all w-full ${
                       isActive
@@ -401,7 +404,7 @@ export default function AdminLayout({
                           <Link
                             key={child.href}
                             href={child.href}
-                            onClick={() => setSidebarOpen(false)}
+                            onClick={() => handleNavigationClick(child.href)}
                             className={`flex items-center gap-2 pl-4 pr-3 py-2 rounded-lg text-sm transition-all ${
                               childActive
                                 ? 'bg-primary/10 text-primary font-medium'
@@ -423,7 +426,7 @@ export default function AdminLayout({
               <Link
                 key={item.href}
                 href={item.href}
-                onClick={() => setSidebarOpen(false)}
+                onClick={() => handleNavigationClick(item.href)}
                 className={`flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-all ${
                   isActive
                     ? 'bg-gradient-to-r from-slate-800 to-black text-white shadow-md shadow-slate-800/20'
@@ -473,7 +476,7 @@ export default function AdminLayout({
                   variant={pathname === '/admin/pos' ? 'default' : 'outline'}
                   className="gap-2"
                 >
-                  <Link href="/admin/pos">
+                  <Link href="/admin/pos" onClick={() => handleNavigationClick('/admin/pos')}>
                     <ShoppingCart className="h-4 w-4" />
                     POS
                   </Link>
@@ -577,11 +580,11 @@ export default function AdminLayout({
                       </div>
                       <div className="py-1">
                         {user && (
-                          <Link href="/admin/settings" className="flex items-center gap-2 px-3 py-2 text-sm hover:bg-muted rounded-lg mx-1">
+                          <Link href="/admin/settings" onClick={() => handleNavigationClick('/admin/settings')} className="flex items-center gap-2 px-3 py-2 text-sm hover:bg-muted rounded-lg mx-1">
                             <Settings className="w-4 h-4" /> {t('navigation.settings')}
                           </Link>
                         )}
-                        <Link href="/shop" className="flex items-center gap-2 px-3 py-2 text-sm hover:bg-muted rounded-lg mx-1">
+                        <Link href="/shop" onClick={() => handleNavigationClick('/shop')} className="flex items-center gap-2 px-3 py-2 text-sm hover:bg-muted rounded-lg mx-1">
                           <Shirt className="w-4 h-4" /> {t('navigation.viewShop')}
                         </Link>
                         <button onClick={handleLogout} className="flex items-center gap-2 px-3 py-2 text-sm hover:bg-muted rounded-lg mx-1 text-rose-600 w-full">
