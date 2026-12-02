@@ -13,7 +13,6 @@ import {
   Keyboard,
   CheckCircle2,
   AlertCircle,
-  MapPin,
 } from 'lucide-react';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
@@ -22,6 +21,7 @@ import { Badge } from '@/components/ui/badge';
 import { Label } from '@/components/ui/label';
 import { supabase } from '@/lib/supabase';
 import { Barcode } from '@/components/barcode';
+import { findPOSProductByBarcode } from '@/lib/pos-barcode';
 import type { Product } from '@/types';
 import { toast } from 'sonner';
 
@@ -51,8 +51,9 @@ export default function ScanBarcodePage() {
   }, []);
 
   const handleScan = useCallback((value: string) => {
-    if (!value) return;
-    const product = products.find((p) => p.barcode === value || p.sku === value);
+    const scanValue = value.trim();
+    if (!scanValue) return;
+    const product = findPOSProductByBarcode(products, scanValue);
     if (product) {
       setFoundProduct(product);
       setNotFound(false);
@@ -194,16 +195,9 @@ export default function ScanBarcodePage() {
                   </div>
                 </div>
 
-                {/* Price & branch */}
-                <div className="grid grid-cols-2 gap-4">
-                  <div className="p-4 bg-muted/50 rounded-lg">
-                    <p className="text-xs text-muted-foreground">Selling Price</p>
-                    <p className="text-2xl font-bold text-amber-600 dark:text-amber-400">৳{foundProduct.discount_price || foundProduct.selling_price}</p>
-                  </div>
-                  <div className="p-4 bg-muted/50 rounded-lg">
-                    <p className="text-xs text-muted-foreground flex items-center gap-1"><MapPin className="w-3 h-3" /> Branch</p>
-                    <p className="text-lg font-semibold">Main Branch</p>
-                  </div>
+                <div className="p-4 bg-muted/50 rounded-lg">
+                  <p className="text-xs text-muted-foreground">Selling Price</p>
+                  <p className="text-2xl font-bold text-amber-600 dark:text-amber-400">৳{foundProduct.discount_price || foundProduct.selling_price}</p>
                 </div>
 
                 {/* Barcode display */}

@@ -53,6 +53,7 @@ import { toast } from 'sonner';
 import type { Product, StockReconciliation } from '@/types';
 import { useConfirmation } from '@/hooks/use-confirmation';
 import { getSoftwareStockQuantity } from '@/lib/stock-display';
+import { findPOSProductByBarcode } from '@/lib/pos-barcode';
 import AdjustmentManager from './adjustment-manager';
 
 type ReconciliationStatus = 'NOT_CHECKED' | 'CHECKED' | 'DIFFERENCE_FOUND';
@@ -140,7 +141,9 @@ export default function StockReconciliationPage() {
         supabase.rpc('get_my_permissions'),
       ]);
 
-      if (prodRes.error || catRes.error || permissionRes.error) throw new Error('Unable to load inventory data');
+      if (prodRes.error || catRes.error || permissionRes.error) {
+        throw new Error('Unable to load inventory data');
+      }
 
       const baseProducts: ProductWithRecon[] = (prodRes.data || []).map((product) => ({
         ...product,
@@ -485,7 +488,9 @@ export default function StockReconciliationPage() {
         return;
       }
 
-      const { error } = await supabase.rpc('record_stock_reconciliations', { p_items: items });
+      const { error } = await supabase.rpc('record_stock_reconciliations', {
+        p_items: items,
+      });
       if (error) throw error;
       successCount = items.length;
 
@@ -511,10 +516,9 @@ export default function StockReconciliationPage() {
 
   // Barcode scan
   const handleBarcodeScan = () => {
-    if (!scanInput.trim()) return;
-    const product = products.find(
-      (p) => p.barcode === scanInput.trim() || p.sku === scanInput.trim()
-    );
+    const barcode = scanInput.trim();
+    if (!barcode) return;
+    const product = findPOSProductByBarcode(products, barcode);
     if (product) {
       setScanInput('');
       setScanMode(false);

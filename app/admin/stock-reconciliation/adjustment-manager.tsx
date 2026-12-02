@@ -239,10 +239,7 @@ export default function AdjustmentManager({ onAdjusted }: { onAdjusted: () => Pr
     if (permissionResult.error) throw permissionResult.error;
     if (productResult.error) throw productResult.error;
     setPermissions(permissionResult.data || []);
-    setProducts((productResult.data || []).map((product) => ({
-      ...product,
-      stock: Number(product.stock || 0),
-    })));
+    setProducts(productResult.data || []);
     setLoading(false);
   }, []);
 

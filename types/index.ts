@@ -178,7 +178,6 @@ export type Sale = {
   due_amount: number;
   payment_method: string;
   payment_status: string;
-  branch: string;
   salesman: string | null;
   cashier: string | null;
   status: string;
@@ -221,7 +220,6 @@ export type Purchase = {
   due_amount: number;
   payment_method: string;
   notes: string | null;
-  branch: string;
   status: string;
   payment_status: string;
   purchase_date: string;
@@ -234,7 +232,10 @@ export type PurchaseItem = {
   id: string;
   purchase_id: string;
   product_id: string | null;
+  product_id_snapshot: string | null;
   product_name: string;
+  sku_snapshot: string | null;
+  barcode_snapshot: string | null;
   quantity: number;
   cost_price: number;
   total: number;

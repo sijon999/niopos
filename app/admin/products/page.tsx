@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState, useMemo, useCallback } from 'react';
+import { useEffect, useState, useMemo, useCallback, useRef } from 'react';
 import NextImage from 'next/image';
 import { motion } from 'framer-motion';
 import {
@@ -24,7 +24,10 @@ import {
 } from '@/components/ui/dialog';
 import { supabase } from '@/lib/supabase';
 import { isValidProductName } from '@/lib/product-name';
-import { generateEAN13 } from '@/lib/barcode-utils';
+import {
+  generateUniqueProductBarcode,
+  isValidProductBarcode,
+} from '@/lib/barcode-utils';
 import { escapeCsvCell, escapeHtml, safeSpreadsheetText } from '@/lib/safe-export';
 import type { Product, Category, Brand, Unit, ProductVariant } from '@/types';
 import { toast } from 'sonner';
@@ -35,9 +38,6 @@ import { useConfirmation } from '@/hooks/use-confirmation';
 
 const PAGE_SIZE_OPTIONS = [10, 25, 50, 100];
 
-function generateBarcode(): string {
-  return generateEAN13();
-}
 function generateProductCode(): string {
   return Math.floor(1000 + Math.random() * 9000).toString();
 }
@@ -53,14 +53,13 @@ type VariantRow = {
   design: string;
   purchase_price: string;
   selling_price: string;
-  stock_quantity: string;
   alert_limit: string;
   status: string;
 };
 
 const emptyVariant: VariantRow = {
   variant_sku: '', barcode: '', size: '', color: '', material: '', weight: '', design: '',
-  purchase_price: '', selling_price: '', stock_quantity: '', alert_limit: '', status: 'active',
+  purchase_price: '', selling_price: '', alert_limit: '', status: 'active',
 };
 
 export default function ProductsPage() {
@@ -89,8 +88,11 @@ export default function ProductsPage() {
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
   const [uploading, setUploading] = useState(false);
+  const [barcodeGenerating, setBarcodeGenerating] = useState(false);
   const [saving, setSaving] = useState(false);
   const [viewProduct, setViewProduct] = useState<Product | null>(null);
+  const refreshPromise = useRef<Promise<void> | null>(null);
+  const refreshPending = useRef(false);
 
   const { confirmUpdate, confirmDelete, dialog: confirmationDialog } = useConfirmation();
 
@@ -136,7 +138,7 @@ export default function ProductsPage() {
     if (canReadPurchasePrice) productColumns.push('cost_price', 'wholesale_price');
     const variantColumns = [
       'id', 'product_id', 'variant_sku', 'barcode', 'size', 'color', 'material',
-      'weight', 'design', 'selling_price', 'stock_quantity', 'alert_limit',
+      'weight', 'design', 'selling_price', 'alert_limit',
       'image_url', 'status', 'created_at',
     ];
     if (canReadPurchasePrice) variantColumns.push('purchase_price');
@@ -177,7 +179,56 @@ export default function ProductsPage() {
     setLoading(false);
   }, [t]);
 
-  useEffect(() => { void loadData(); }, [loadData]);
+  const refreshData = useCallback(async () => {
+    if (refreshPromise.current) {
+      refreshPending.current = true;
+      await refreshPromise.current;
+      return;
+    }
+
+    const currentRefresh = (async () => {
+      do {
+        refreshPending.current = false;
+        await loadData();
+      } while (refreshPending.current);
+    })();
+    refreshPromise.current = currentRefresh;
+    try {
+      await currentRefresh;
+    } finally {
+      if (refreshPromise.current === currentRefresh) refreshPromise.current = null;
+    }
+  }, [loadData]);
+
+  useEffect(() => { void refreshData(); }, [refreshData]);
+
+  useEffect(() => {
+    let refreshTimeout: number | null = null;
+    let hasSubscribed = false;
+    const scheduleRefresh = () => {
+      if (refreshTimeout !== null) window.clearTimeout(refreshTimeout);
+      refreshTimeout = window.setTimeout(() => {
+        refreshTimeout = null;
+        void refreshData();
+      }, 250);
+    };
+    const channel = supabase
+      .channel('product-management')
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'products' }, scheduleRefresh)
+      .subscribe((status) => {
+        if (status === 'SUBSCRIBED') {
+          if (hasSubscribed) scheduleRefresh();
+          hasSubscribed = true;
+        } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
+          console.error('[Products] Realtime refresh subscription failed:', status);
+        }
+      });
+
+    return () => {
+      if (refreshTimeout !== null) window.clearTimeout(refreshTimeout);
+      void supabase.removeChannel(channel);
+    };
+  }, [refreshData]);
 
   // Debounced search
   const [debouncedSearch, setDebouncedSearch] = useState('');
@@ -293,7 +344,6 @@ export default function ProductsPage() {
       design: v.design || '',
       purchase_price: String(v.purchase_price),
       selling_price: String(v.selling_price),
-      stock_quantity: String(v.stock_quantity),
       alert_limit: String(v.alert_limit),
       status: v.status,
     })));
@@ -303,11 +353,43 @@ export default function ProductsPage() {
   const validateForm = (): string | null => {
     if (!formData.name.trim()) return t('products.nameRequired');
     if (!isValidProductName(formData.name)) return t('products.nameInvalid');
+    const barcodeChanged = formData.barcode !== (editingProduct?.barcode || '');
+    if (formData.barcode && barcodeChanged
+      && (!isValidProductBarcode(formData.barcode) || formData.barcode_format !== 'CODE128')) {
+      return t('products.barcodeInvalid');
+    }
+    for (const variant of variants) {
+      const previousBarcode = editingProduct?.product_variants?.find((item) => item.id === variant.id)?.barcode || '';
+      if (variant.barcode && variant.barcode !== previousBarcode && !isValidProductBarcode(variant.barcode)) {
+        return t('products.barcodeInvalid');
+      }
+    }
     if (formData.selling_price && Number(formData.selling_price) < 0) return t('products.sellingPriceInvalid');
     if (formData.cost_price && Number(formData.cost_price) < 0) return t('products.costPriceNegative');
     if (Number(formData.stock) < 0) return t('products.stockNegative');
     if (!Number.isFinite(Number(formData.min_stock)) || Number(formData.min_stock) < 0) return t('products.alertLimitInvalid');
     return null;
+  };
+
+  const handleGenerateBarcode = async () => {
+    setBarcodeGenerating(true);
+    try {
+      const barcode = await generateUniqueProductBarcode(async (candidate) => {
+        const { data, error } = await supabase
+          .from('products')
+          .select('id')
+          .eq('barcode', candidate)
+          .maybeSingle();
+        if (error) throw error;
+        return (!data || data.id === editingProduct?.id) && candidate !== editingProduct?.barcode;
+      });
+      setFormData((previous) => ({ ...previous, barcode, barcode_format: 'CODE128' }));
+    } catch (error) {
+      console.error('[Products] Failed to generate an available barcode:', error);
+      toast.error(error instanceof Error ? error.message : t('products.barcodeGenerateFailed'));
+    } finally {
+      setBarcodeGenerating(false);
+    }
   };
 
   const handleSave = async () => {
@@ -316,7 +398,14 @@ export default function ProductsPage() {
 
     // Check uniqueness
     if (formData.barcode) {
-      const { data: dup } = await supabase.from('products').select('id, name').eq('barcode', formData.barcode).neq('id', editingProduct?.id || '').maybeSingle();
+      let duplicateQuery = supabase.from('products').select('id, name').eq('barcode', formData.barcode);
+      if (editingProduct) duplicateQuery = duplicateQuery.neq('id', editingProduct.id);
+      const { data: dup, error: barcodeLookupError } = await duplicateQuery.maybeSingle();
+      if (barcodeLookupError) {
+        console.error('[Products] Failed to check barcode uniqueness:', barcodeLookupError);
+        toast.error(barcodeLookupError.message);
+        return;
+      }
       if (dup) { toast.error(t('products.barcodeExistsFor', { name: dup.name })); return; }
     }
     if (formData.product_code) {
@@ -361,12 +450,47 @@ export default function ProductsPage() {
         let productId = editingProduct?.id;
         if (editingProduct) {
           const { error: updateError } = await supabase.from('products').update(data).eq('id', editingProduct.id);
-          if (updateError) throw updateError;
+          if (updateError) {
+            if (updateError.code === '23505' && /barcode/i.test(`${updateError.message} ${updateError.details || ''}`)) {
+              throw new Error(t('products.barcodeCollision'));
+            }
+            throw updateError;
+          }
         } else {
-          data.stock = Number(formData.stock) || 0;
+          const openingStock = Number(formData.stock) || 0;
+          data.stock = 0;
           const { data: newProduct, error: insertError } = await supabase.from('products').insert(data).select().single();
-          if (insertError) throw insertError;
+          if (insertError) {
+            if (insertError.code === '23505' && /barcode/i.test(`${insertError.message} ${insertError.details || ''}`)) {
+              throw new Error(t('products.barcodeCollision'));
+            }
+            throw insertError;
+          }
           productId = newProduct.id;
+          if (openingStock > 0) {
+            const { error: stockError } = await supabase.rpc('perform_stock_adjustment', {
+              p_product_id: productId,
+              p_adjustment_type: 'increase',
+              p_quantity: openingStock,
+              p_reason: 'opening_stock_correction',
+              p_reason_details: null,
+              p_notes: 'Opening stock',
+              p_expected_current_stock: 0,
+              p_idempotency_key: crypto.randomUUID(),
+              p_reconciliation_id: null,
+              p_unit_cost: null,
+            });
+            if (stockError) {
+              const { error: archiveError } = await supabase
+                .from('products')
+                .update({ is_deleted: true, status: 'inactive' })
+                .eq('id', productId);
+              if (archiveError) {
+                throw new Error(`Opening stock failed: ${stockError.message}. Product archival also failed: ${archiveError.message}`);
+              }
+              throw stockError;
+            }
+          }
         }
 
         if (productId && formData.product_type === 'variant') {
@@ -391,7 +515,6 @@ export default function ProductsPage() {
               weight: v.weight || null,
               design: v.design || null,
               selling_price: Number(v.selling_price) || 0,
-              stock_quantity: Number(v.stock_quantity) || 0,
               alert_limit: Number(v.alert_limit) || 0,
               status: v.status,
             };
@@ -404,7 +527,7 @@ export default function ProductsPage() {
         }
 
         setDialogOpen(false);
-        await loadData();
+        await refreshData();
       } finally {
         setSaving(false);
       }
@@ -430,7 +553,7 @@ export default function ProductsPage() {
       action: async () => {
         const { error } = await supabase.from('products').update({ is_deleted: true, status: 'inactive' }).eq('id', product.id);
         if (error) throw error;
-        await loadData();
+        await refreshData();
       },
     });
   };
@@ -544,7 +667,7 @@ export default function ProductsPage() {
           if (error) throw error;
           setSelectedIds(new Set());
           setBulkAction('');
-          await loadData();
+          await refreshData();
         },
       });
       return;
@@ -903,8 +1026,15 @@ export default function ProductsPage() {
                   <div className="space-y-2 col-span-2">
                     <Label>{t('products.barcode')}</Label>
                     <div className="flex gap-2">
-                      <Input value={formData.barcode} onChange={(e) => setFormData({ ...formData, barcode: e.target.value })} placeholder="8901234500011" className="flex-1" />
-                      <Button type="button" variant="outline" size="sm" onClick={() => setFormData({ ...formData, barcode: generateBarcode(), barcode_format: 'EAN13' })}>
+                      <Input
+                        value={formData.barcode}
+                        onChange={(e) => setFormData({ ...formData, barcode: e.target.value })}
+                        placeholder="0123 or 00125"
+                        inputMode="numeric"
+                        maxLength={5}
+                        className="flex-1 font-mono"
+                      />
+                      <Button type="button" variant="outline" size="sm" disabled={barcodeGenerating} onClick={handleGenerateBarcode}>
                         <BarcodeIcon className="w-4 h-4 mr-1" /> {t('products.auto')}
                       </Button>
                       <select value={formData.barcode_format} onChange={(e) => setFormData({ ...formData, barcode_format: e.target.value })} className="h-9 rounded-md border border-input bg-background px-2 text-xs">
@@ -1041,6 +1171,7 @@ export default function ProductsPage() {
                     <h4 className="text-sm font-semibold text-indigo-600 dark:text-indigo-400">{t('products.variantManagement')}</h4>
                     <Button type="button" variant="outline" size="sm" onClick={addVariant}><Plus className="w-4 h-4 mr-1" /> {t('products.addVariant')}</Button>
                   </div>
+                  <p className="text-xs text-muted-foreground">{t('products.stockManagedElsewhere')}</p>
                   {variants.length === 0 ? (
                     <div className="text-center py-8 text-muted-foreground border-2 border-dashed rounded-lg">
                       <Layers className="w-8 h-8 mx-auto mb-2 opacity-50" />
@@ -1060,10 +1191,16 @@ export default function ProductsPage() {
                             <Input placeholder={t('products.material')} value={v.material} onChange={(e) => updateVariant(idx, 'material', e.target.value)} className="text-sm h-8" />
                             <Input placeholder={t('products.design')} value={v.design} onChange={(e) => updateVariant(idx, 'design', e.target.value)} className="text-sm h-8" />
                             <Input placeholder={t('products.variantSku')} value={v.variant_sku} onChange={(e) => updateVariant(idx, 'variant_sku', e.target.value)} className="text-sm h-8" />
-                            <Input placeholder={t('products.barcode')} value={v.barcode} onChange={(e) => updateVariant(idx, 'barcode', e.target.value)} className="text-sm h-8" />
+                            <Input
+                              placeholder={t('products.barcode')}
+                              value={v.barcode}
+                              onChange={(e) => updateVariant(idx, 'barcode', e.target.value)}
+                              inputMode="numeric"
+                              maxLength={5}
+                              className="text-sm h-8 font-mono"
+                            />
                             {canViewPurchasePrice && <Input placeholder={t('products.purchasePrice')} type="number" min="0" value={v.purchase_price} onChange={(e) => updateVariant(idx, 'purchase_price', e.target.value)} className="text-sm h-8" />}
                             <Input placeholder={t('products.sellingPrice')} type="number" min="0" value={v.selling_price} onChange={(e) => updateVariant(idx, 'selling_price', e.target.value)} className="text-sm h-8" />
-                            <Input placeholder={t('products.stock')} type="number" min="0" value={v.stock_quantity} onChange={(e) => updateVariant(idx, 'stock_quantity', e.target.value)} className="text-sm h-8" />
                             <Input placeholder={t('products.alertLimit')} type="number" min="0" value={v.alert_limit} onChange={(e) => updateVariant(idx, 'alert_limit', e.target.value)} className="text-sm h-8" />
                           </div>
                         </div>
@@ -1151,7 +1288,6 @@ export default function ProductsPage() {
                     {viewProduct.product_variants.map((v) => (
                       <div key={v.id} className="flex items-center gap-3 p-2 bg-muted/30 rounded-lg text-sm">
                         <span className="font-medium">{v.size || ''} {v.color || ''}</span>
-                        <span className="text-muted-foreground">{t('products.stock')}: {v.stock_quantity}</span>
                         <span>৳{v.selling_price}</span>
                       </div>
                     ))}

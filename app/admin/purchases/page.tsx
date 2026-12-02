@@ -121,6 +121,7 @@ export default function PurchasesPage() {
   const [cancellingId, setCancellingId] = useState<string | null>(null);
   const { confirmAction, dialog: confirmationDialog } = useConfirmation();
   const returnTargetProcessed = useRef(false);
+  const purchaseTargetProcessed = useRef(false);
 
   const loadPurchases = useCallback(async (): Promise<void> => {
     setLoading(true);
@@ -133,7 +134,13 @@ export default function PurchasesPage() {
     if (dateTo) query = query.lte('purchase_date', localBoundary(dateTo, true));
     if (statusFilter !== 'all') query = query.eq('status', statusFilter);
 
-    const { data } = await query;
+    const { data, error } = await query;
+    if (error) {
+      console.error('[Purchases] Failed to load purchase orders:', error);
+      toast.error(error.message || 'Unable to load purchase orders');
+      setLoading(false);
+      return;
+    }
     setPurchases((data as Purchase[]) || []);
     setLoading(false);
   }, [dateFrom, dateTo, statusFilter]);
@@ -213,6 +220,21 @@ export default function PurchasesPage() {
 
   const handleSave = async () => {
     if (cart.length === 0) { toast.error('Add at least one product'); return; }
+    const enteredTaxRate = Number(taxRate);
+    const enteredDiscount = Number(discount);
+    const enteredPaidAmount = Number(paidAmount);
+    if (!Number.isFinite(enteredTaxRate) || enteredTaxRate < 0) {
+      toast.error('Tax rate must be zero or greater');
+      return;
+    }
+    if (!Number.isFinite(enteredDiscount) || enteredDiscount < 0 || enteredDiscount > subtotal + tax) {
+      toast.error('Discount must be between ৳0 and the subtotal plus tax');
+      return;
+    }
+    if (paymentMethod === 'due' && (!Number.isFinite(enteredPaidAmount) || enteredPaidAmount < 0 || enteredPaidAmount > total)) {
+      toast.error('Paid amount must be between ৳0 and the purchase total');
+      return;
+    }
     setSaving(true);
 
     const { data, error } = await supabase.rpc('complete_purchase_order', {
@@ -223,7 +245,6 @@ export default function PurchasesPage() {
       p_paid_amount: paymentMethod === 'due' ? paidVal : total,
       p_payment_method: paymentMethod,
       p_notes: notes || null,
-      p_branch: 'main',
     });
 
     if (error || !data) {
@@ -296,6 +317,31 @@ export default function PurchasesPage() {
     })();
   }, [loading, purchases, viewDetail]);
 
+  useEffect(() => {
+    if (loading || purchaseTargetProcessed.current) return;
+    const purchaseId = new URLSearchParams(window.location.search).get('purchase');
+    if (!purchaseId) return;
+    purchaseTargetProcessed.current = true;
+
+    void (async () => {
+      const { data, error } = await supabase
+        .from('purchases')
+        .select('*, suppliers(name), purchase_items(id)')
+        .eq('id', purchaseId)
+        .maybeSingle();
+      if (error) {
+        console.error('[Purchases] Failed to load linked purchase:', error);
+        toast.error(error.message || 'Unable to load purchase details');
+        return;
+      }
+      if (!data) {
+        toast.error('Purchase invoice could not be found');
+        return;
+      }
+      await viewDetail(data as Purchase);
+    })();
+  }, [loading, viewDetail]);
+
   const handlePurchaseReturn = async () => {
     if (!detailPurchase || !returnReason.trim()) {
       toast.error('Return reason is required');
@@ -343,7 +389,9 @@ export default function PurchasesPage() {
       action: async () => {
         setCancellingId(purchase.id);
         try {
-          const { error } = await supabase.rpc('cancel_purchase_order', { p_purchase_id: purchase.id });
+          const { error } = await supabase.rpc('cancel_purchase_order', {
+            p_purchase_id: purchase.id,
+          });
           if (error) throw error;
           setDetailPurchase(null);
           await loadPurchases();
@@ -716,12 +764,12 @@ export default function PurchasesPage() {
                   <div className="flex items-center justify-between text-sm"><span className="text-muted-foreground">Subtotal</span><span className="font-medium">৳{subtotal.toFixed(2)}</span></div>
                   <div className="flex items-center gap-2">
                     <Label className="text-xs text-muted-foreground whitespace-nowrap">Tax %</Label>
-                    <Input type="number" value={taxRate} onChange={(e) => setTaxRate(e.target.value)} className="h-7 w-16 text-xs" />
+                    <Input type="number" min="0" step="any" value={taxRate} onChange={(e) => setTaxRate(e.target.value)} className="h-7 w-16 text-xs" />
                     <span className="text-sm text-muted-foreground ml-auto">৳{tax.toFixed(2)}</span>
                   </div>
                   <div className="flex items-center gap-2">
                     <Label className="text-xs text-muted-foreground whitespace-nowrap">Discount ৳</Label>
-                    <Input type="number" value={discount} onChange={(e) => setDiscount(e.target.value)} className="h-7 w-20 text-xs" />
+                    <Input type="number" min="0" max={Math.max(0, subtotal + tax)} step="any" value={discount} onChange={(e) => setDiscount(e.target.value)} className="h-7 w-20 text-xs" />
                   </div>
                   <Separator />
                   <div className="flex items-center justify-between"><span className="font-semibold">Total</span><span className="text-lg font-bold text-amber-600 dark:text-amber-400">৳{total.toFixed(2)}</span></div>
@@ -737,7 +785,7 @@ export default function PurchasesPage() {
                   {paymentMethod === 'due' && (
                     <div className="flex items-center gap-2">
                       <Label className="text-xs text-muted-foreground whitespace-nowrap">Paid ৳</Label>
-                      <Input type="number" value={paidAmount} onChange={(e) => setPaidAmount(e.target.value)} className="h-7 w-24 text-xs" />
+                      <Input type="number" min="0" max={total} step="any" value={paidAmount} onChange={(e) => setPaidAmount(e.target.value)} className="h-7 w-24 text-xs" />
                       <span className="text-xs text-amber-600 ml-auto">Due: ৳{dueAmount.toFixed(2)}</span>
                     </div>
                   )}

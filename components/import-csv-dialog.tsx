@@ -210,22 +210,47 @@ export function ImportCSVDialog({
     let skipped = 0;
     let failed = 0;
     const failedRows: Array<{ row: number; name: string; code: string; error: string }> = [];
+    const applyOpeningStock = async (
+      productId: string,
+      openingStock: number,
+      rowIndex: number
+    ) => {
+      if (openingStock <= 0) return;
+      const { error } = await supabase.rpc('perform_stock_adjustment', {
+        p_product_id: productId,
+        p_adjustment_type: 'increase',
+        p_quantity: openingStock,
+        p_reason: 'opening_stock_correction',
+        p_reason_details: null,
+        p_notes: `CSV import opening stock (row ${rowIndex})`,
+        p_expected_current_stock: 0,
+        p_idempotency_key: crypto.randomUUID(),
+        p_reconciliation_id: null,
+        p_unit_cost: null,
+      });
+      if (error) throw error;
+    };
     const updateExistingProduct = async (
       row: ParsedRow,
-      existing: Pick<Product, 'id' | 'stock' | 'cost_price' | 'unit'>
+      existing: Pick<Product, 'id' | 'stock' | 'cost_price' | 'unit'>,
+      currentStock = Number(existing.stock || 0)
     ) => {
       const data = rowToProductData(row, refs);
       const requestedStock = Number(data.stock || 0);
-      const stockDifference = requestedStock - Number(existing.stock || 0);
+      const stockDifference = requestedStock - currentStock;
 
       if (stockDifference !== 0) {
-        const { error } = await supabase.rpc('adjust_inventory_stock', {
+        const { error } = await supabase.rpc('perform_stock_adjustment', {
           p_product_id: existing.id,
-          p_direction: stockDifference > 0 ? 'in' : 'out',
+          p_adjustment_type: stockDifference > 0 ? 'increase' : 'decrease',
           p_quantity: Math.abs(stockDifference),
-          p_reason: 'Manual Adjustment',
-          p_note: `CSV import stock update (row ${row.rowIndex})`,
-          p_purchase_price: stockDifference > 0 && Number(data.cost_price) !== Number(existing.cost_price)
+          p_reason: 'physical_stock_correction',
+          p_reason_details: null,
+          p_notes: `CSV import stock update (row ${row.rowIndex})`,
+          p_expected_current_stock: currentStock,
+          p_idempotency_key: crypto.randomUUID(),
+          p_reconciliation_id: null,
+          p_unit_cost: stockDifference > 0 && Number(data.cost_price) !== Number(existing.cost_price)
             ? Number(data.cost_price)
             : null,
         });
@@ -274,86 +299,96 @@ export function ImportCSVDialog({
       }
 
       if (toInsert.length > 0) {
-        const insertData = toInsert.map(({ rowRef, ...rest }) => rest);
-        const { data: inserted, error } = await supabase.from('products').insert(insertData).select('id, stock, name');
-        const insertedProducts: Array<{ id: string; stock: number; name: string }> = [];
-        if (error) {
-          for (const item of toInsert) {
-            const { rowRef, ...productData } = item;
-            const row = batch.find((batchRow) => batchRow.rowIndex === rowRef);
-            if (!row) {
-              failed++;
-              failedRows.push({
-                row: rowRef,
-                name: productData.name,
-                code: productData.product_code || '',
-                error: 'Could not match the failed import row to its CSV data',
-              });
+        for (const item of toInsert) {
+          const { rowRef, ...productData } = item;
+          const openingStock = Number(productData.stock || 0);
+          const row = batch.find((batchRow) => batchRow.rowIndex === rowRef);
+          if (!row) {
+            failed++;
+            failedRows.push({
+              row: rowRef,
+              name: productData.name,
+              code: productData.product_code || '',
+              error: 'Could not match the import row to its CSV data',
+            });
+            continue;
+          }
+          const { data: insertedRow, error: insertError } = await supabase
+            .from('products')
+            .insert({ ...productData, stock: 0 })
+            .select('id, stock, name')
+            .single();
+
+          if (insertError) {
+            if (insertError.code === '23505' && importMode === 'skip') {
+              skipped++;
               continue;
             }
-            const { data: insertedRow, error: rowError } = await supabase
-              .from('products')
-              .insert(productData)
-              .select('id, stock, name')
-              .single();
 
-            if (rowError) {
-              if (rowError.code === '23505' && importMode === 'skip') {
-                skipped++;
-                continue;
-              }
+            if (insertError.code === '23505' && importMode === 'update') {
+              const matchFields: Array<['product_code' | 'barcode' | 'sku', string]> = [];
+              if (productData.product_code) matchFields.push(['product_code', productData.product_code]);
+              if (productData.barcode) matchFields.push(['barcode', productData.barcode]);
+              if (productData.sku) matchFields.push(['sku', productData.sku]);
 
-              if (rowError.code === '23505' && importMode === 'update') {
-                const matchFields: Array<['product_code' | 'barcode' | 'sku', string]> = [];
-                if (productData.product_code) matchFields.push(['product_code', productData.product_code]);
-                if (productData.barcode) matchFields.push(['barcode', productData.barcode]);
-                if (productData.sku) matchFields.push(['sku', productData.sku]);
+              let matchedExisting = false;
+              for (const [field, value] of matchFields) {
+                const { data: existing, error: lookupError } = await supabase
+                  .from('products')
+                  .select('id, stock, cost_price, unit')
+                  .eq(field, value)
+                  .maybeSingle();
 
-                let matchedExisting = false;
-                for (const [field, value] of matchFields) {
-                  const { data: existing, error: lookupError } = await supabase
-                    .from('products')
-                    .select('id, stock, cost_price, unit')
-                    .eq(field, value)
-                    .maybeSingle();
-
-                  if (lookupError) {
-                    failed++;
-                    failedRows.push({ row: rowRef, name: productData.name, code: productData.product_code || '', error: lookupError.message });
-                    matchedExisting = true;
-                    break;
-                  }
-                  if (!existing) continue;
-
-                  try {
-                    await updateExistingProduct(row, existing);
-                    updated++;
-                  } catch (updateError) {
-                    failed++;
-                    failedRows.push({
-                      row: rowRef,
-                      name: productData.name,
-                      code: productData.product_code || '',
-                      error: updateError instanceof Error ? updateError.message : String(updateError),
-                    });
-                  }
+                if (lookupError) {
+                  failed++;
+                  failedRows.push({ row: rowRef, name: productData.name, code: productData.product_code || '', error: lookupError.message });
                   matchedExisting = true;
                   break;
                 }
-                if (matchedExisting) continue;
+                if (!existing) continue;
+
+                try {
+                  await updateExistingProduct(row, existing, Number(existing.stock || 0));
+                  updated++;
+                } catch (updateError) {
+                  failed++;
+                  failedRows.push({
+                    row: rowRef,
+                    name: productData.name,
+                    code: productData.product_code || '',
+                    error: updateError instanceof Error ? updateError.message : String(updateError),
+                  });
+                }
+                matchedExisting = true;
+                break;
               }
-
-              failed++;
-              failedRows.push({ row: rowRef, name: productData.name, code: productData.product_code || '', error: rowError.message });
-            } else if (insertedRow) {
-              insertedProducts.push(insertedRow);
+              if (matchedExisting) continue;
             }
-          }
-        } else if (inserted) {
-          insertedProducts.push(...inserted);
-        }
-        imported += insertedProducts.length;
 
+            failed++;
+            failedRows.push({ row: rowRef, name: productData.name, code: productData.product_code || '', error: insertError.message });
+            continue;
+          }
+
+          try {
+            await applyOpeningStock(insertedRow.id, openingStock, rowRef);
+            imported++;
+          } catch (stockError) {
+            const { error: cleanupError } = await supabase
+              .from('products')
+              .delete()
+              .eq('id', insertedRow.id);
+            failed++;
+            failedRows.push({
+              row: rowRef,
+              name: productData.name,
+              code: productData.product_code || '',
+              error: cleanupError
+                ? `${stockError instanceof Error ? stockError.message : String(stockError)}. Product cleanup failed: ${cleanupError.message}`
+                : stockError instanceof Error ? stockError.message : String(stockError),
+            });
+          }
+        }
       }
 
       for (const { row, existing } of toUpdate) {

@@ -133,3 +133,19 @@ test('finds a scanned barcode or SKU and adds exactly one matching product to th
   assert.equal(state.cart[0].product_id, product.id);
   assert.equal(state.cart[0].quantity, 1);
 });
+
+test('POS barcode lookup matches leading-zero barcodes without numeric coercion', () => {
+  const product = {
+    id: 'zero-barcode',
+    name: 'Zero Barcode Product',
+    sku: null,
+    barcode: '00125',
+    selling_price: 1,
+    discount_price: null,
+    stock: 1,
+    image_url: null,
+  };
+
+  assert.equal(findPOSProductByBarcode([product], '00125'), product);
+  assert.equal(findPOSProductByBarcode([product], '125'), undefined);
+});

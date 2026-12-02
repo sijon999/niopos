@@ -23,7 +23,11 @@ import { ScrollArea } from '@/components/ui/scroll-area';
 import { supabase } from '@/lib/supabase';
 import { Barcode } from '@/components/barcode';
 import JsBarcode from 'jsbarcode';
-import { generateEAN13, getEAN13CheckDigit } from '@/lib/barcode-utils';
+import {
+  generateUniqueProductBarcode,
+  getEAN13CheckDigit,
+  isValidProductBarcode,
+} from '@/lib/barcode-utils';
 import type { Product } from '@/types';
 import { toast } from 'sonner';
 import { useConfirmation } from '@/hooks/use-confirmation';
@@ -206,12 +210,6 @@ function printBarcodeLabels(
   return true;
 }
 
-function generateCode128(): string {
-  const prefix = 'SB';
-  const random = Math.floor(Math.random() * 1e4).toString().padStart(4, '0');
-  return prefix + random;
-}
-
 function getCheckDigit(body: string, firstWeight: 1 | 3): string {
   const secondWeight = firstWeight === 1 ? 3 : 1;
   const sum = Array.from(body).reduce(
@@ -236,20 +234,6 @@ function getUPCACheckDigit(body: string): string {
   }
 
   return getCheckDigit(body, 3);
-}
-
-function generateDigits(length: number): string {
-  return Array.from({ length }, () => Math.floor(Math.random() * 10).toString()).join('');
-}
-
-function generateEAN8(): string {
-  const body = generateDigits(7);
-  return body + getEAN8CheckDigit(body);
-}
-
-function generateUPCA(): string {
-  const body = generateDigits(11);
-  return body + getUPCACheckDigit(body);
 }
 
 function isValidBarcode(value: string, format: string): boolean {
@@ -280,6 +264,7 @@ export default function GenerateBarcodePage() {
   const [labelHeightMm, setLabelHeightMm] = useState(DEFAULT_LABEL_HEIGHT_MM);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [generating, setGenerating] = useState(false);
   const [selectedProducts, setSelectedProducts] = useState<Set<string>>(new Set());
   const [bulkMode, setBulkMode] = useState(false);
   const { confirmUpdate, dialog: confirmationDialog } = useConfirmation();
@@ -322,51 +307,84 @@ export default function GenerateBarcodePage() {
     ));
   }, [search, products]);
 
-  const handleSelectProduct = (product: Product) => {
+  const isBarcodeAvailable = async (barcode: string, product: Product | null): Promise<boolean> => {
+    let query = supabase.from('products').select('id').eq('barcode', barcode);
+    if (product) query = query.neq('id', product.id);
+    const { data, error } = await query.maybeSingle();
+    if (error) throw error;
+    return !data && barcode !== product?.barcode;
+  };
+
+  const generateAvailableBarcode = async (product: Product): Promise<string> =>
+    generateUniqueProductBarcode((barcode) => isBarcodeAvailable(barcode, product));
+
+  const isBarcodeAssignmentValid = (
+    isValidProductBarcode(barcodeValue) && barcodeFormat === 'CODE128'
+  ) || (
+    Boolean(selected?.barcode)
+    && barcodeValue === selected?.barcode
+    && isValidBarcode(barcodeValue, barcodeFormat)
+  );
+
+  const handleSelectProduct = async (product: Product) => {
+    if (generating) return;
     setSelected(product);
     if (product.barcode) {
       setBarcodeValue(product.barcode);
       setBarcodeFormat(product.barcode_format || 'CODE128');
     } else {
-      setBarcodeValue(generateCode128());
+      setBarcodeValue('');
       setBarcodeFormat('CODE128');
+      setGenerating(true);
+      try {
+        setBarcodeValue(await generateAvailableBarcode(product));
+      } catch (error) {
+        console.error('[Barcode] Failed to generate an available barcode:', error);
+        toast.error(error instanceof Error ? error.message : 'Unable to generate an available barcode');
+      } finally {
+        setGenerating(false);
+      }
     }
   };
 
-  const handleGenerateNew = () => {
-    switch (barcodeFormat) {
-      case 'EAN13':
-        setBarcodeValue(generateEAN13());
-        break;
-      case 'EAN8':
-        setBarcodeValue(generateEAN8());
-        break;
-      case 'UPC':
-        setBarcodeValue(generateUPCA());
-        break;
-      default:
-        setBarcodeValue(generateCode128());
+  const handleGenerateNew = async () => {
+    if (!selected) {
+      toast.error('Select a product before generating a barcode');
+      return;
+    }
+    setGenerating(true);
+    try {
+      const barcode = await generateAvailableBarcode(selected);
+      setBarcodeValue(barcode);
+      setBarcodeFormat('CODE128');
+    } catch (error) {
+      console.error('[Barcode] Failed to generate an available barcode:', error);
+      toast.error(error instanceof Error ? error.message : 'Unable to generate an available barcode');
+    } finally {
+      setGenerating(false);
     }
   };
 
-  const handleGenerateFromSKU = () => {
+  const handleGenerateFromSKU = async () => {
     const sku = selected?.sku?.trim();
     if (!sku) {
       toast.error('This product has no SKU');
       return;
     }
-    if (/^\d{12}$/.test(sku)) {
-      setBarcodeValue(sku + getEAN13CheckDigit(sku));
-      setBarcodeFormat('EAN13');
-    } else if (
-      /^\d{13}$/.test(sku) &&
-      sku[12] === getEAN13CheckDigit(sku.slice(0, 12))
-    ) {
-      setBarcodeValue(sku);
-      setBarcodeFormat('EAN13');
-    } else {
+    if (!isValidProductBarcode(sku)) {
+      toast.error('Only 4 or 5 numeric digits can be used as a new barcode');
+      return;
+    }
+    try {
+      if (!await isBarcodeAvailable(sku, selected)) {
+        toast.error(`Barcode already used: ${sku}`);
+        return;
+      }
       setBarcodeValue(sku);
       setBarcodeFormat('CODE128');
+    } catch (error) {
+      console.error('[Barcode] Failed to check barcode uniqueness:', error);
+      toast.error(error instanceof Error ? error.message : 'Unable to check barcode availability');
     }
   };
 
@@ -375,8 +393,8 @@ export default function GenerateBarcodePage() {
       toast.error('Select a product and generate a barcode first');
       return;
     }
-    if (!isValidBarcode(barcodeValue, barcodeFormat)) {
-      toast.error(`Enter a valid ${barcodeFormat} barcode before saving`);
+    if (!isBarcodeAssignmentValid) {
+      toast.error('Enter a unique 4 or 5 digit numeric barcode and use Code 128');
       return;
     }
     setSaving(true);
@@ -426,8 +444,8 @@ export default function GenerateBarcodePage() {
   };
 
   const downloadBarcodePNG = () => {
-    if (!isValidBarcode(barcodeValue, barcodeFormat)) {
-      toast.error(`Enter a valid ${barcodeFormat} barcode before downloading`);
+    if (!isBarcodeAssignmentValid) {
+      toast.error('Enter a valid 4 or 5 digit numeric barcode before downloading');
       return;
     }
     const svg = document.querySelector('#barcode-preview svg') as SVGElement;
@@ -465,8 +483,8 @@ export default function GenerateBarcodePage() {
   };
 
   const printBarcode = async () => {
-    if (!isValidBarcode(barcodeValue, barcodeFormat)) {
-      toast.error(`Enter a valid ${barcodeFormat} barcode before printing`);
+    if (!isBarcodeAssignmentValid) {
+      toast.error('Enter a valid 4 or 5 digit numeric barcode before printing');
       return;
     }
     if (!selected || !Number.isInteger(quantity) || quantity < 1) {
@@ -717,15 +735,22 @@ export default function GenerateBarcodePage() {
                 <div>
                   <Label>Barcode Value</Label>
                   <div className="flex gap-2">
-                    <Input value={barcodeValue} onChange={(e) => setBarcodeValue(e.target.value)} placeholder="Enter or generate barcode" className="flex-1 font-mono" />
-                    <Button variant="outline" size="sm" onClick={handleGenerateNew}><RefreshCw className="w-4 h-4 mr-1" /> Auto</Button>
-                    <Button variant="outline" size="sm" onClick={handleGenerateFromSKU} title="Generate from SKU">From SKU</Button>
+                    <Input
+                      value={barcodeValue}
+                      onChange={(e) => setBarcodeValue(e.target.value)}
+                      placeholder="4 or 5 numeric digits"
+                      inputMode="numeric"
+                      maxLength={5}
+                      className="flex-1 font-mono"
+                    />
+                    <Button variant="outline" size="sm" disabled={generating} onClick={handleGenerateNew}><RefreshCw className="w-4 h-4 mr-1" /> Auto</Button>
+                    <Button variant="outline" size="sm" disabled={generating} onClick={handleGenerateFromSKU} title="Generate from SKU">From SKU</Button>
                   </div>
                 </div>
 
                 {/* Store name for label */}
                 <div>
-                  <Label>Store / Branch Name (on label)</Label>
+                  <Label>Store Name (on label)</Label>
                   <Input
                     value={storeName}
                     onChange={(e) => {
@@ -749,7 +774,7 @@ export default function GenerateBarcodePage() {
                   <p className="w-full truncate text-[8pt] font-bold leading-none">{storeName || '\u00a0'}</p>
                   <p className="w-full truncate text-[8pt] font-semibold leading-none">{selected.name}</p>
                   <p className="w-full truncate text-[9pt] font-bold leading-none">Price: ৳{(selected.discount_price ?? selected.selling_price).toLocaleString('en-US', { maximumFractionDigits: 2 })}</p>
-                  {barcodeValue && isValidBarcode(barcodeValue, barcodeFormat) && (
+                  {barcodeValue && isBarcodeAssignmentValid && (
                     <div className="flex h-full w-full items-center justify-center overflow-hidden">
                       <Barcode
                         value={barcodeValue}
@@ -761,9 +786,9 @@ export default function GenerateBarcodePage() {
                       />
                     </div>
                   )}
-                  {barcodeValue && !isValidBarcode(barcodeValue, barcodeFormat) && (
+                  {barcodeValue && !isBarcodeAssignmentValid && (
                     <p role="alert" className="self-center text-xs text-destructive">
-                      Enter a valid {barcodeFormat} barcode or use Auto.
+                      Enter 4 or 5 numeric digits and select Code 128.
                     </p>
                   )}
                   <p className="w-full truncate text-[8pt] font-medium leading-none">{barcodeValue}</p>
@@ -788,7 +813,7 @@ export default function GenerateBarcodePage() {
           ) : (
             <div className="space-y-4">
               <div>
-                <Label>Store / Branch Name (on labels)</Label>
+                <Label>Store Name (on labels)</Label>
                 <Input
                   value={storeName}
                   onChange={(e) => {

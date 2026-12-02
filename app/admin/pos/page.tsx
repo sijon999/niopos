@@ -125,6 +125,19 @@ const paymentMethods = [
   { id: 'due', icon: Percent },
 ];
 
+async function loadProducts(): Promise<{
+  data: Product[] | null;
+  error: Error | null;
+}> {
+  const { data, error } = await supabase.from('products')
+    .select('*, brands(name), categories(name)')
+    .eq('status', 'active')
+    .eq('is_deleted', false)
+    .order('name')
+    .returns<Product[]>();
+  return { data, error };
+}
+
 export default function POSPage() {
   const { t, locale } = useTranslation();
   const { confirmAction, dialog: confirmationDialog } = useConfirmation();
@@ -203,7 +216,7 @@ export default function POSPage() {
   useEffect(() => {
     async function loadData() {
       const [prodRes, catRes, custRes, brandRes, heldRes, settingsRes] = await Promise.all([
-        supabase.from('products').select('*, brands(name), categories(name)').eq('status', 'active').eq('is_deleted', false).order('name'),
+        loadProducts(),
         supabase.from('categories').select('*').eq('status', 'active').order('name'),
         supabase.from('customers').select('*').eq('status', 'active').order('name'),
         supabase.from('brands').select('*').eq('status', 'active').order('name'),
@@ -238,12 +251,7 @@ export default function POSPage() {
 
     let refreshTimeout: number | null = null;
     const refreshProducts = async () => {
-      const { data, error } = await supabase
-        .from('products')
-        .select('*, brands(name), categories(name)')
-        .eq('status', 'active')
-        .eq('is_deleted', false)
-        .order('name');
+      const { data, error } = await loadProducts();
       if (error) {
         console.error('[POS] Failed to refresh products after inventory update:', error);
         toast.error(`${t('dashboard.metricsLoadFailed')}: products`);
@@ -460,7 +468,13 @@ export default function POSPage() {
         if (error) throw error;
         if (!retrievedOrder) throw new Error(t('pos.heldOrderUnavailable'));
         setSelectedOffer(null);
-        restoreHeldSale(snapshot);
+        restoreHeldSale({
+          ...snapshot,
+          cart: snapshot.cart.map((item) => ({
+            ...item,
+            stock: products.find((product) => product.id === item.product_id)?.stock || 0,
+          })),
+        });
         setHeldOrders((current) => current.filter((held) => held.id !== order.id));
         setHeldOrdersOpen(false);
       },
@@ -500,7 +514,6 @@ export default function POSPage() {
       toast.error(t('settings.notConfigured'));
       return;
     }
-
     isSubmittingRef.current = true;
     setIsSubmitting(true);
 
@@ -532,17 +545,12 @@ export default function POSPage() {
       }
 
       // Refresh products
-      const { data: refreshed, error: refreshError } = await supabase
-        .from('products')
-        .select('*, brands(name), categories(name)')
-        .eq('status', 'active')
-        .eq('is_deleted', false)
-        .order('name');
-      if (refreshError) {
-        console.error('[POS] Failed to refresh products after sale:', refreshError);
+      const { data: updatedProducts, error: inventoryError } = await loadProducts();
+      if (inventoryError) {
+        console.error('[POS] Failed to refresh inventory after sale:', inventoryError);
         toast.error(`${t('dashboard.metricsLoadFailed')}: products`);
       } else {
-        setProducts(refreshed || []);
+        setProducts(updatedProducts || []);
         setProductsLoaded(true);
       }
 

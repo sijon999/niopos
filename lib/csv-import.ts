@@ -1,5 +1,6 @@
 import type { Category, Brand, Unit } from '@/types';
 import { isValidProductName } from '@/lib/product-name';
+import { isValidProductBarcode } from '@/lib/barcode-utils';
 import { escapeCsvCell } from '@/lib/safe-export';
 export { CsvParseError, parseCSV } from '@/lib/csv-parser';
 
@@ -226,6 +227,13 @@ export function validateRows(
       hasError = true;
     }
 
+    const barcode = m.barcode?.trim();
+    if (barcode && !isValidProductBarcode(barcode)
+      && !(mode === 'update' && existingBarcodes.has(barcode.toLowerCase()))) {
+      errors.push({ row: row.rowIndex, field: 'barcode', message: 'csvImport.errors.barcodeInvalid', productName: m.name, productCode: m.product_code });
+      hasError = true;
+    }
+
     if (m.tax_rate && !isNumeric(m.tax_rate)) {
       errors.push({ row: row.rowIndex, field: 'tax_rate', message: 'csvImport.errors.taxInvalid', productName: m.name, productCode: m.product_code });
       hasError = true;
@@ -252,8 +260,8 @@ export function validateRows(
       }
     }
 
-    if (m.barcode) {
-      const lc = m.barcode.toLowerCase();
+    if (barcode) {
+      const lc = barcode.toLowerCase();
       if (seenBarcodes.has(lc)) {
         isDuplicate = true;
         hasDuplicateInFile = true;

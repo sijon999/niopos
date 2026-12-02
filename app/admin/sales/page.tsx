@@ -332,7 +332,9 @@ export default function SalesPage() {
       action: async () => {
         setCancellingId(sale.id);
         try {
-          const { error } = await supabase.rpc('cancel_sale', { p_sale_id: sale.id });
+          const { error } = await supabase.rpc('cancel_sale', {
+            p_sale_id: sale.id,
+          });
           if (error) throw error;
           setDetailSale(null);
           await loadSales();

@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
 import {
   ArrowDownToLine,
@@ -128,6 +128,8 @@ export default function InventoryPage() {
   const [historyCount, setHistoryCount] = useState(0);
   const [historyPage, setHistoryPage] = useState(0);
   const [historyLoading, setHistoryLoading] = useState(false);
+  const refreshPromise = useRef<Promise<void> | null>(null);
+  const refreshPending = useRef(false);
 
   const loadData = useCallback(async () => {
     const permissionsResult = await supabase.rpc('get_my_permissions');
@@ -147,7 +149,7 @@ export default function InventoryPage() {
     if (canReadPurchasePrice) productFields.push('cost_price');
     const movementFields = [
       'id', 'product_id', 'type', 'quantity', 'reference', 'note', 'created_at',
-      'store_id', 'previous_stock', 'new_stock', 'reason', 'performed_by',
+      'previous_stock', 'new_stock', 'reason', 'performed_by',
     ];
     if (canReadPurchasePrice) movementFields.push('purchase_price');
 
@@ -227,14 +229,35 @@ export default function InventoryPage() {
     setLoading(false);
   }, [t]);
 
+  const refreshData = useCallback(async () => {
+    if (refreshPromise.current) {
+      refreshPending.current = true;
+      await refreshPromise.current;
+      return;
+    }
+
+    const currentRefresh = (async () => {
+      do {
+        refreshPending.current = false;
+        await loadData();
+      } while (refreshPending.current);
+    })();
+    refreshPromise.current = currentRefresh;
+    try {
+      await currentRefresh;
+    } finally {
+      if (refreshPromise.current === currentRefresh) refreshPromise.current = null;
+    }
+  }, [loadData]);
+
   useEffect(() => {
-    void loadData();
+    void refreshData();
     let refreshTimeout: number | null = null;
     const scheduleRefresh = () => {
       if (refreshTimeout !== null) window.clearTimeout(refreshTimeout);
       refreshTimeout = window.setTimeout(() => {
         refreshTimeout = null;
-        void loadData();
+        void refreshData();
       }, 250);
     };
     const channel = supabase.channel('inventory-management');
@@ -250,7 +273,7 @@ export default function InventoryPage() {
       if (refreshTimeout !== null) window.clearTimeout(refreshTimeout);
       void supabase.removeChannel(channel);
     };
-  }, [loadData]);
+  }, [refreshData]);
 
   useEffect(() => {
     if (!historyProduct) return;
@@ -259,7 +282,7 @@ export default function InventoryPage() {
     const from = historyPage * HISTORY_PAGE_SIZE;
     const historyFields = [
       'id', 'product_id', 'type', 'quantity', 'reference', 'note', 'created_at',
-      'store_id', 'previous_stock', 'new_stock', 'reason', 'performed_by',
+      'previous_stock', 'new_stock', 'reason', 'performed_by',
     ];
     if (permissions.includes('*') || permissions.includes('actions.view_purchase_price')) {
       historyFields.push('purchase_price');
@@ -367,7 +390,7 @@ export default function InventoryPage() {
 
       toast.success(t('inventory.adjustmentSuccess'));
       setAdjustmentDirection(null);
-      await loadData();
+      await refreshData();
     } catch (error) {
       console.error('[Inventory] Stock adjustment failed:', error);
       toast.error(error instanceof Error ? error.message : t('inventory.adjustmentFailed'));
