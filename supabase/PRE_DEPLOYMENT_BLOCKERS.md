@@ -1,8 +1,9 @@
 # NioPOS Pre-Deployment Blockers
 
-Status: **NO-GO** for executable migration creation and deployment, as of
-2026-10-26. This is a local readiness record only. No Supabase connection,
-remote query, write, migration execution, or application-code change was made.
+Status: **NO-GO** for migration execution, reassessed 2026-12-04. Read-only
+history, dry-run, and SQL queries were run only against the operator-confirmed
+target `jlujbzfyobfskfepjkdt`. No remote write, history repair, migration
+execution, or application-code change was made.
 
 This document consolidates prerequisites that block executable migrations
 from being created. It does not authorize production work. Historical
@@ -11,27 +12,67 @@ or mark them applied to make the history appear consistent.
 
 ## Current disposition
 
-- 32 local migrations reviewed: 14 **BLOCKED**, 9 **REQUIRES REVIEW**,
-  8 **SUPERSEDED**, 1 **UNKNOWN UNTIL REMOTE EVIDENCE**, and 0 **SAFE TO APPLY**.
-- Remote migration baseline and current Auth trigger binding remain unknown.
-- The existing 16 units and 28 products remain unmapped.
+- The repository contains 116 timestamped migration files. The earlier
+  per-file disposition covers only the first 32; the remaining 84 have not
+  received equivalent source/effect review.
+- Read-only `supabase migration list --project-ref jlujbzfyobfskfepjkdt`
+  returned 71 remotely recorded versions and 45 local versions absent from
+  the ledger. The latest recorded version is `20261201140000`; 41 absent
+  versions precede it. Ledger entries have not been validated against remote
+  object fingerprints.
+- `supabase db push --dry-run --project-ref jlujbzfyobfskfepjkdt` stopped with
+  `DbPushMissingRemoteError`. Its suggested `--include-all` path includes
+  historical migrations and is not safe to run.
+- No duplicate 14-digit version prefixes were found. Twelve pairs of
+  different-version migration files have byte-identical contents; preserve
+  their historical names until their remote effects are reconciled.
+- A static scan covered all 116 files for DML/backfills, ownership assignment,
+  destructive DDL, grants, and policy changes. The detailed semantic review
+  still covers only the first 32 files; do not treat the remaining files as
+  safe based on filename or the static scan.
+- Among the four missing versions newer than the latest remote entry,
+  `20261201150000_add_store_branches_and_branch_inventory.sql` changes
+  existing transaction branch IDs and seeds branch inventory, while
+  `20261201151000_add_branch_aware_transaction_rpcs.sql` adds branch-aware
+  transaction functions. Their row effects and dependencies need verified
+  remote fingerprints and staging tests before execution.
+- Fresh read-only checks found one `auth.users` trigger,
+  `on_auth_user_created -> public.handle_new_user_profile()`. Its handler is
+  `SECURITY DEFINER`, owned by `postgres`, with an empty `search_path` and
+  `row_security=off`. This does not resolve the full provisioning/dependency
+  review or authorize changing the binding.
+- The operator identifies the target as the original Production database.
+  Live counts are 24 profiles, 20 stores, 24 units, 3,583 products, and 3
+  memberships. One approved `super_admin` profile has no store; the other 23
+  profiles have store links. Sixteen units and 28 products have no `store_id`.
+  The 28 unowned products use `pcs`; `products.unit_id` is absent. Ownership,
+  duplicate-unit, and `pcs` mapping decisions remain unresolved.
+- Duplicate unit labels/codes remain ambiguous, including Box, Dozen, Gram,
+  Kilogram/Kg, Liter, Meter, Pack, and multiple Piece/Pc(s) rows. Do not merge
+  or assign them based on labels.
 - `20261024170000_add_store_tenant_isolation.sql` remains **BLOCKED**. Its
-  hard-coded owner backfill can assign rows in 36 tables to one store and set
-  their `store_id` columns `NOT NULL`.
+  hard-coded owner UUID belongs to the unassigned approved `super_admin`,
+  while its precondition requires a `store_owner`. It is absent from the
+  remote ledger and must not be executed or included. Its later backfill could
+  reassign rows across 36 tables and make `store_id` required.
+- `public.users` still has a broad anonymous CRUD policy and a
+  `password_hash` column. No application references to this table were found.
+  Do not expose its data or treat the existing policy as acceptable.
 - Approved authorization and lifecycle decisions are settled and recorded in
   [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md); they are not reopened here.
 
 ## A. Remote evidence required
 
-Collect fresh, read-only evidence only after the intended target has been
-independently confirmed. Record capture time, source, query/command, and
-resulting evidence without exposing credentials.
+The operator confirmed the exact target in the request; all commands below
+must remain explicitly pinned to that reference. Record capture time, source,
+query/command, and resulting evidence without exposing credentials.
 
 1. **Project and environment**
-   - Exact Supabase project reference confirmed from the Dashboard by the
-     operator; local config, URL, or prior audit is not sufficient.
-   - Explicit Production vs Staging designation and confirmation that the
-     inspected project is the intended target.
+   - Exact target `jlujbzfyobfskfepjkdt` confirmed by the operator and used on
+     every read-only command. Never connect to the superseded candidate
+     `mutzbzxwhxxlircxtelj`.
+   - The operator identifies the target as Production. No isolated staging
+     database has been identified.
    - PostgreSQL server version and relevant enabled extensions.
 2. **Migration history**
    - Whether the migration ledger exists, its schema/table and complete
@@ -74,16 +115,15 @@ resulting evidence without exposing credentials.
 8. **Current business and identity state**
    - Read-only counts and stable row identifiers for profiles and their
      approval/role/store linkage; stores and owner relationships; memberships;
-     all 16 units; all 28 products; and relevant `unit`/`unit_id` values.
+     all 24 units; all 3,583 products; and relevant `unit`/`unit_id` values.
    - `store_id`/`unit_id` null and distinct-value counts, duplicate unit
      labels/codes, product-to-unit references, and orphan/conflict counts.
    - Preserve privacy: return the minimum fields needed to establish state and
      mapping, not credentials or unnecessary personal data.
 
-Prior reports of an absent remote migration ledger, a particular Auth trigger,
-and the current profile/store/unit/product state are historical evidence only.
-They must be rechecked against the confirmed target. No remote query is
-authorized by this document.
+The current query results above supersede the older 2026-10-26 row-count and
+Auth-trigger observations. They are still not a complete per-migration
+fingerprint or an authorization to write.
 
 ## B. Owner/business decisions required
 
@@ -93,8 +133,8 @@ never infer ownership or semantics from labels, role, timestamps, or row order.
 1. Authoritative store ownership mapping for each existing profile that needs
    a store relationship, including legacy admin profiles.
 2. Authoritative store ownership mapping for every existing unit and product.
-   Keep all 16 units and 28 products unmapped until this is supplied and
-   validated.
+   Keep all 16 unowned units and 28 unowned products unchanged until this is
+   supplied and validated.
 3. An explicit mapping from existing `products.unit` text value `pcs` to a
    specific unit row, if any. No `Pc(s)` row is presumed canonical.
 4. A disposition for duplicate units (retain separately, identify an

@@ -1,8 +1,9 @@
 # NioPOS Production Migration Plan
 
-Status: **DRAFT — AWAITING OPERATOR APPROVAL; NO PRODUCTION WRITE AUTHORIZED
-YET**. Target: Supabase project `jlujbzfyobfskfepjkdt`, which the operator
-confirmed is Production. Project metadata reports PostgreSQL 17.11.
+Status: **DRAFT — NO REMOTE WRITE AUTHORIZED**. The operator identifies
+`jlujbzfyobfskfepjkdt` as the original Production target. Never connect to
+`mutzbzxwhxxlircxtelj`. The current checks were read-only and explicitly
+pinned to the authorized ref.
 
 This is a reviewed implementation sequence, not executable SQL. No migration
 has been created or applied as part of this plan. No production data, schema,
@@ -10,54 +11,58 @@ policy, grant, trigger, or application code has been changed.
 
 ## 1. Write-tool and permission verification
 
-- Supabase MCP `apply_migration` is available and is the supported tool for
-  applying DDL migrations. It has not been called.
-- Supabase MCP project lookup and read-only SQL calls succeeded. Read-only SQL
-  ran as database role `postgres`; that role has `BYPASSRLS`.
-- The MCP migration-list endpoint returned an empty list, and the SQL catalog
-  check found no `supabase_migrations.schema_migrations` relation.
-- **The account's permission to call `apply_migration` is not verified.**
-  Project lookup/read-only SQL access does not prove migration-write
-  authorization. There is no safe no-op permission probe. The first approved
-  migration call is the only supported way to verify it; if the tool rejects
-  that call, stop and report the exact permission/API error. Do not probe with
-  a dummy DDL or data write.
-- Tool-call approval settings cannot be inspected from the available MCP
-  metadata. No approval flow will be bypassed. The operator must approve this
-  plan before an apply call, and the reviewed migration content must be
-  approved before its production execution.
+- Read-only `supabase migration list --linked --project-ref jlujbzfyobfskfepjkdt`
+  and `supabase db push --dry-run --project-ref jlujbzfyobfskfepjkdt`
+  were run. No migration write was attempted.
+- Supabase MCP initialization failed in this session. CLI read-only access
+  succeeded; that does not verify permission or approval for any remote write.
+- Do not probe write access with dummy DDL or data. Any eventual write requires
+  reviewed migration content, confirmed environment, and separate approval.
 
 ## 2. Current evidence and hard constraints
 
-Fresh read-only catalog checks on 2026-10-26 found:
+The current read-only migration ledger comparison on 2026-12-04 found:
 
-- 42 public base tables and one public view; RLS is enabled on all 42 tables,
-  forced on none.
-- `store_id` exists only on `payments`, `profiles`, and `subscriptions`;
-  no public table has `unit_id`. `settings` and `customer_groups` are not
-  store-scoped in the current schema.
-- 0 stores; 4 profiles (3 approved legacy `admin`, 1 approved
-  `super_admin`); 16 units; 28 products. All profile `store_id` values are
-  NULL. All 28 products use `pcs`; the 16 units are eight duplicate
-  name/short-name pairs.
-- There is one enabled `auth.users` trigger,
-  `on_auth_user_created -> public.handle_new_user_profile()`. The current
-  SECURITY DEFINER handler creates pending profiles with legacy `admin` role
-  and does not provision stores.
-- The remote migration ledger is absent/unlisted. Existing objects therefore
-  must be treated as an unmanaged live baseline, not as proof that the 32
-  checked-in migrations are applied or safe to replay.
-- Broad anon/authenticated CRUD policies and anon-executable SECURITY DEFINER
-  business functions exist. Effective `TRUNCATE` privileges exist on
-  business tables. The product-image bucket is public with anon/authenticated
-  write/delete policies.
+- The repository contains 116 migrations. The target ledger contains 71
+  matching local versions; 45 local versions are absent. The latest recorded
+  remote version is `20261201140000`.
+- 41 absent versions are earlier than the latest recorded version. The pinned
+  `supabase db push --dry-run --project-ref jlujbzfyobfskfepjkdt` command
+  stopped with `DbPushMissingRemoteError`; do not follow its `--include-all`
+  suggestion.
+- Ledger entries have not been compared against complete remote object/data
+  fingerprints or deployment records. No absent version may be marked applied
+  based on inference.
+
+- Fresh read-only row counts found 24 profiles, 20 stores, 24 units, 3,583
+  products, and 3 memberships. One approved `super_admin` profile has no
+  store; 16 units and 28 products have no `store_id`. The 28 unowned products
+  use `pcs`; `products.unit_id` does not exist. Unit labels/codes include
+  unresolved duplicates. No ownership or unit mapping is authorized.
+- One `auth.users` trigger is bound to
+  `public.handle_new_user_profile()`. The function is `SECURITY DEFINER`,
+  owned by `postgres`, with empty `search_path` and `row_security=off`.
+- All 36 tables named by `20261029020000` have `store_id` and tenant triggers,
+  but the source policy name is not present; its full effect and later policy
+  transitions are not reconciled. The current schema is not proof of a
+  specific migration's complete execution.
+- The four store-folder product-image policies exist, but anonymous product
+  image SELECT remains. `public.users` still has a broad anonymous CRUD policy
+  and a `password_hash` column; no app references to that table were found.
+- The remote `products.min_stock` default is `5`. The profit function/trigger
+  and receipt snapshot columns exist, but exact fingerprints are incomplete;
+  36 completed sale items still have NULL profit.
+- The out-of-order ledger gaps remain unresolved. `20261101190000` has a
+  failed source precondition against the current purchase-order function;
+  branch tables are absent; and the ownership migration's hard-coded owner
+  does not satisfy its own `store_owner` guard.
 
 Non-negotiable:
 
 - Preserve every existing row. No `DELETE`, `TRUNCATE`, blanket `UPDATE`,
   inferred ownership, duplicate-unit merge, or historical migration replay.
-- The 16 units and 28 products remain unmapped; do not assign a store or
-  `products.unit_id`.
+- The 16 unowned units and 28 unowned products remain unmapped; do not assign
+  a store or populate `products.unit_id`.
 - Because ownership is unresolved for legacy rows generally, add ownership
   columns as nullable and leave existing rows unchanged. Default-deny policies
   must make unmapped legacy rows inaccessible to tenant users until
@@ -82,10 +87,10 @@ the corresponding security tests before the next migration.
 1. Capture and retain the complete read-only evidence set for the confirmed
    project: all relation/column/constraint/index/policy/grant/function/trigger
    definitions, role memberships, Storage state, and row counts.
-2. Reconcile all 32 local migration versions against the empty MCP migration
-   list, absent SQL ledger, deployment records, and exact remote object
-   fingerprints. Classify effects as present, absent, partial, or drifted.
-   Do not mark any historical version applied or replay any historical file.
+2. Reconcile all 116 local migration versions against the current CLI ledger,
+   deployment records, and exact remote object fingerprints. Classify effects
+   as present, absent, partial, or drifted. Do not mark any historical version
+   applied or replay any historical file.
 3. Record pre-change row counts and protected identifiers for all existing
    public business tables and Storage objects. Collect no credential values.
 4. Stop on unknown function dependencies, incomplete permissions/evidence,
@@ -289,6 +294,6 @@ Stop if:
   approval prompt is unavailable.
 - Production target/environment does not match this plan.
 
-**Current result: NO-GO for Production writes.** The write tool is available;
-write permission remains unverified. The migration baseline, authoritative
-ownership decisions, and staging test environment are unresolved.
+**Current result: NO-GO for Production writes.** No write command was
+attempted; write permission remains unverified. The migration baseline,
+authoritative ownership decisions, and staging test environment are unresolved.

@@ -1,11 +1,19 @@
 # NioPOS Migration History Reconciliation
 
-Status: local source review only, 2026-10-26. No Supabase connection/query,
-migration execution, migration-history repair, or application change was made
-for this document. The nested workspace has no `.git` directory. The review
-examined all 32 checked-in `supabase/migrations/*.sql` files in lexical
-timestamp order, along with prior local audit records. A filename is not proof
-that a migration ran remotely.
+Current status, 2026-12-04: 116 timestamped migration files are present. The
+automated name/hash/DML/ownership/destructive-DDL scan covered all 116 files;
+no duplicate timestamp prefixes were found, but 12 pairs have identical
+contents under distinct versions. The detailed semantic dispositions for
+the first 32 files are followed by a review of the other nine absent versions
+older than the remote watermark.
+A read-only version inventory for `jlujbzfyobfskfepjkdt` found 71 local
+versions in the remote ledger and 45 absent; the latest recorded version is
+`20261201140000`. Of the 45, 41 precede that watermark and four follow it.
+`db push --dry-run` fails on the out-of-order gaps. Some expected objects are
+present, some are absent, and exact definitions/history remain unverified.
+No migration, history repair, or remote write was performed. A filename,
+ledger entry, or object-presence check alone is not proof that a complete
+migration ran.
 
 ## Classification meanings
 
@@ -23,6 +31,91 @@ that a migration ran remotely.
 
 All statuses are source/reconciliation dispositions, not remote migration
 ledger statuses. Do not mark any version applied based on this document.
+
+## Current remote observations and remaining out-of-order files
+
+These are read-only observations, not proof of complete historical execution:
+
+- The 12 exact-content pairs identified by the file scan have both versions
+  present in the remote ledger. Preserve their historical filenames and IDs.
+- All 36 tables named by `20261029020000` currently have `store_id` columns
+  and tenant triggers, and `get_my_store_id()` exists. No current policy is
+  named `store_isolation`; later policy changes mean the complete source
+  effect is not established by these checks.
+- `20261029030000`'s four `store_owner_*_product_images` policies are present
+  with store-folder checks. The separate anonymous product-image SELECT
+  policy also remains; do not infer that the bucket is private.
+- The purchase-expense summary currently has the 11-argument signature
+  introduced by `20261101000000`; its exact body and effective grants were
+  not fingerprinted.
+- The expected receipt-snapshot columns are present and
+  `complete_pos_sale_internal` references snapshot fields. The profit columns,
+  function, and trigger from `20261101200000` are also present. Among 4,221
+  completed sale items, 36 still have NULL profit; the source migration does
+  not provide a standalone backfill for those rows.
+- The purchase-return function and its two read policies from
+  `20261125084826` are present. Its full definition and policy expressions
+  were not compared byte-for-byte with the source.
+- The product `min_stock` default is currently `5`, not the `0` requested by
+  `20261101191000`. There are 20 stores, 3,555 products with a store, no
+  negative-stock products, and no existing purchases violating the guard
+  checks in `20261127000000`.
+
+The remaining nine absent versions before the watermark were reviewed at
+source level and compared with these bounded live fingerprints:
+
+| Version | Source effect and current observation | Disposition |
+|---|---|---|
+| `20261029020000` | Adds tenant columns/triggers, replaces policies and grants, and changes several RPC security modes. All 36 columns/triggers and the helper exist, but none of its `store_isolation` policies are current. Exact function definitions, grants, and policy transition history are incomplete. | **UNKNOWN / superseded effects possible**; do not execute or repair history. |
+| `20261029030000` | Replaces product-image write/read policies with authenticated store-folder policies while leaving anonymous read separate. The four store-owner policies are present; anonymous SELECT remains. | **Effects appear present; full history/ACL verification outstanding.** Do not mark applied from names alone. |
+| `20261101000000` | Replaces the purchase-expense summary with an 11-argument filtered function and grants it to anon/authenticated. The signature exists, but body, grants, and source equivalence are unverified. | **UNKNOWN**; the anonymous reporting exposure requires explicit security review. |
+| `20261101190000` | Performs exact text replacement in `complete_purchase_order` and raises if the old number generator or insert text is missing. The live function does not contain the expected old `clock_timestamp()` generator. | **BLOCKED**; replay is expected to abort its transaction at the guard. |
+| `20261101191000` | Changes only the future default for `products.min_stock` to zero. The live default is `5`; no existing rows are updated by this file. | **Effect absent or later changed**; candidate still requires ordering and staging review. |
+| `20261101200000` | Adds profit snapshot columns, trigger/function, and a summary function. Columns, function, and trigger exist, but exact definitions are unverified; 36 completed sale items still have NULL profit. | **UNKNOWN / partial effect possible**; do not infer full completion or backfill rows. |
+| `20261103011000` | Adds six receipt snapshot columns and rewrites `complete_pos_sale_internal` using guarded exact text replacements. Columns and snapshot references are present, but every replacement precondition and full definition are unverified. | **UNKNOWN**; do not replay textual rewrite against the current function. |
+| `20261125084826` | Adds purchase-return read policies and replaces `complete_purchase_return`. Function and both policies are present with a security-definer configuration, but the complete source fingerprint is missing. | **Effects appear present; full history/body verification outstanding.** |
+| `20261127000000` | Adds a trigger guard against invalid purchase financial amounts. Function and trigger are absent; zero current purchase rows violate the source predicates. | **Effect absent**; future-write behavior still requires staging validation and ordered deployment. |
+
+The four absent versions after the watermark are not out of order, but are
+also not approved for execution:
+
+- `20261201140100`: supplier-history delete guard function/trigger are absent.
+- `20261201150000`: branch tables are absent. The source creates a default
+  branch per store, assigns existing transaction rows to it, and initializes
+  branch inventory from product stock. That is a data migration, not
+  schema-only work; preconditions and default-branch semantics require staged
+  before/after counts.
+- `20261201151000`: branch-aware RPC wrappers depend on
+  `set_current_transaction_branch(uuid)`, which is absent, and on the branch
+  schema.
+- `20261202165700`: `get_dashboard_inventory_summary()` is absent while
+  `get_dashboard_inventory_totals()` exists; the source changes the latter
+  into a wrapper and changes reporting behavior.
+
+## Conditional execution order (not approved to run)
+
+There is no safe `db push` sequence while the 41 earlier gaps remain
+unreconciled. Do not repair them by inference or execute them with
+`--include-all`. After complete per-version baseline reconciliation and
+staging/recovery approval, the known post-watermark dependency order is:
+
+1. `20261201140100_prevent_supplier_delete_with_history.sql` — only after
+   verifying its trigger behavior against supplier/purchase history.
+2. `20261201150000_add_store_branches_and_branch_inventory.sql` — only after
+   reviewing the default-branch assignment and expected row counts. The
+   read-only preflight found 20 stores, 3,555 store-owned products, and no
+   negative stock; the migration still backfills existing transactions and
+   initializes inventory.
+3. `20261201151000_add_branch_aware_transaction_rpcs.sql` — only after the
+   branch schema and `set_current_transaction_branch(uuid)` dependency are
+   verified in staging.
+4. `20261202165700_fix_active_inventory_summary.sql` — only after checking
+   the permission semantics and testing both inventory-summary overloads.
+
+This sequence is conditional and does not resolve or authorize the older
+gaps. Do not apply any of these four versions until the earlier missing
+versions have safe, evidence-backed dispositions and the full staging gate
+passes.
 
 ## Migration timeline and dependency matrix
 
@@ -140,7 +233,8 @@ history to match by marking versions applied.
 ### BLOCKED migration
 
 [20261024170000_add_store_tenant_isolation.sql](./migrations/20261024170000_add_store_tenant_isolation.sql)
-contains the only hard-coded UUID literal found in the 32 migration files:
+contains the hard-coded UUID identified during the original 32-file source
+review:
 `134a6c47-e059-431e-9beb-3b9e5e12c918`, declared twice as `v_owner_id`.
 
 The first DO block requires that exact profile to exist with role
@@ -177,9 +271,10 @@ deletion capable of deleting related business history.
 
 ### Why blocked
 
-- Prior evidence (not freshly revalidated) reported zero stores and zero
-  `store_owner` profiles; the hard-coded owner prerequisite was therefore not
-  met in that capture.
+- The current read-only inventory found 20 stores and one approved
+  `super_admin` profile without a store. The hard-coded owner UUID belongs to
+  that profile, while the migration guard requires an approved `store_owner`;
+  the migration's owner precondition is not satisfied.
 - All 36 tables would be assigned to one guessed owner, including the 16
   existing units, 28 products, customers, sales, purchases, financial ledgers,
   users and audit-like histories. No authoritative ownership mapping exists.
@@ -301,32 +396,30 @@ remotely; do not assume an audit facility or allow client-forged audit records.
 
 ## Remote migration-history comparison
 
-The prior [REMOTE_REMEDIATION_AUDIT.md](./REMOTE_REMEDIATION_AUDIT.md) recorded
-the following read-only findings on 2026-10-26:
+On 2026-12-04, `supabase migration list --linked --project-ref
+jlujbzfyobfskfepjkdt` returned 71 locally known versions in the remote
+migration ledger and 45 local versions with no matching remote version. The
+latest recorded version is `20261201140000`. Of the 45 absent versions, 41
+have timestamps earlier than that latest version; the remaining four are
+later. `supabase db push --dry-run --project-ref
+jlujbzfyobfskfepjkdt` exited with `DbPushMissingRemoteError` and listed those
+41 historical gaps, including the blocked
+`20261024170000_add_store_tenant_isolation.sql`.
 
-- `supabase_migrations.schema_migrations` was absent.
-- `supabase migration list` showed no remote version for all local migration
-  versions.
-- Relevant remote tables/functions were only partially present; the report
-  said `store_memberships`, `store_invitations`, and several tenant/subscription
-  RPCs were absent, and core POS tables had no `store_id`.
-- The prior report identified a remote Auth trigger named
-  `on_auth_user_created` calling `handle_new_user_profile()`, while the local
-  first Auth foundation migration creates the differently named
-  `create_profile_after_auth_signup` trigger.
-
-Those are prior captures, not current live evidence. Partial object presence
-does not establish that an entire migration ran. No migration may be marked
-applied based on matching table/function names, and no migration-history table
-should be created/repaired to make the local sequence look consistent.
-`supabase/config.toml` local `project_id` is not confirmation of the intended
-remote project. This task made no fresh CLI or remote query.
+This is a ledger comparison only. The recorded versions have not been
+independently verified by deployment records or complete object/data
+fingerprints; absent versions may have partial effects. Do not mark any
+version applied or run `--include-all` based on this output. The 2026-10-26
+catalog and Auth-trigger findings in [REMOTE_REMEDIATION_AUDIT.md](./REMOTE_REMEDIATION_AUDIT.md)
+are historical; current row counts and Auth binding are summarized above, but
+the complete catalog fingerprint remains outstanding.
 
 ## Proposed safe migration sequence (not executable SQL)
 
-1. **Read-only target and history evidence.** Confirm exact project reference
-   and Production/Staging designation independently. Inventory migration
-   records, deployment records, all current table/column/constraint/index
+1. **Read-only target and history evidence.** Use only the operator-confirmed
+   Production target `jlujbzfyobfskfepjkdt`, explicitly passed to each
+   command. Inventory migration records, deployment records, all current
+   table/column/constraint/index
    definitions, policies/grants/default privileges, function bodies/ACLs,
    Auth/public/storage/event triggers, Storage policies, and publication
    membership. Do not read credential values.
@@ -368,21 +461,28 @@ remote project. This task made no fresh CLI or remote query.
 
 ## Exact blockers
 
-1. No independently confirmed target project reference or environment.
-2. Prior remote migration ledger absent and all local versions unmatched;
-   trustworthy deployment records/object fingerprints are not available in
-   this local-only task.
-3. Local Auth trigger chain is internally inconsistent; local history creates
-   one trigger name but later migrations require a different binding without
-   creating it. The actual live trigger and function must be rechecked.
-4. The hard-coded tenant migration assigns all 36 listed tables to one
-   unverified UUID and forces `store_id NOT NULL`; prior evidence says its
-   owner prerequisite was absent. It remains **BLOCKED**.
-5. No authoritative mapping exists for the existing 16 units and 28 products;
-   no `unit_id` mapping is present in source. Do not backfill or merge them.
-6. Earlier local migrations seed default units, broad product/category data,
+1. Target and environment are confirmed by the operator, but the complete
+   remote baseline is not: 45 of 116 local versions are absent, including 41
+   versions older than the latest recorded version. Deployment evidence and
+   complete per-version fingerprints are unavailable.
+2. The current Auth trigger binds
+   `on_auth_user_created -> public.handle_new_user_profile()`. The local
+   historical chain has incompatible trigger/function assumptions; the
+   handler's full dependencies, behavior, and grants have not been reconciled.
+3. The hard-coded tenant migration assigns all 36 listed tables to one
+   hard-coded owner and sets their `store_id` NOT NULL. The owner is the
+   unassigned approved `super_admin`, while the migration guard requires a
+   `store_owner`. It remains **BLOCKED**.
+4. No authoritative mapping exists for the 16 unowned units and 28 unowned
+   products. The 28 products use `pcs`, `products.unit_id` is absent, and
+   duplicate-unit disposition is unresolved. Do not backfill or merge them.
+5. Earlier local migrations seed default units, broad product/category data,
    and globally shared defaults; this conflicts with current no-default and
    publication decisions.
+6. There is no identified isolated staging database or passed recovery/
+   authorization rehearsal. Several missing versions have effects present,
+   missing, or incompatible with their current source; do not repair ledger
+   history by inference or apply the remaining files in timestamp order.
 7. Historical policies/RPC grants permit anonymous CRUD and calls to sensitive
    functions. Exact effective remote grants/policies are not freshly known.
 8. Local migrations contain no audit-log table or audit-writing function or
