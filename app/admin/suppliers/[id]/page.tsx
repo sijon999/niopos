@@ -221,7 +221,7 @@ export default function SupplierProfilePage() {
       fetchAllPages<SupplierPurchase>(async (from, to) => {
         const { data, error } = await supabase
           .from('purchases')
-          .select('id, po_number, purchase_date, subtotal, tax, discount, total, paid_amount, due_amount, payment_status, status, purchase_items(id, product_id, product_id_snapshot, product_name, sku_snapshot, barcode_snapshot, quantity, cost_price, total)')
+          .select('id, po_number, purchase_date, subtotal, tax, discount, total, paid_amount, due_amount, payment_status, status, purchase_items!purchase_items_purchase_id_fkey(id, product_id, product_id_snapshot, product_name, sku_snapshot, barcode_snapshot, quantity, cost_price, total)')
           .eq('supplier_id', supplierId)
           .eq('store_id', currentStoreId)
           .order('purchase_date', { ascending: false })
@@ -243,7 +243,7 @@ export default function SupplierProfilePage() {
       fetchAllPages<SupplierReturn>(async (from, to) => {
         const { data, error } = await supabase
           .from('purchase_returns')
-          .select('id, po_number, original_purchase_id, return_date, total, status, reason, notes, created_at, purchase_return_items(id, purchase_item_id, product_name, quantity, total)')
+          .select('id, po_number, original_purchase_id, return_date, total, status, reason, notes, created_at, purchase_return_items!purchase_return_items_return_id_fkey(id, purchase_item_id, product_name, quantity, total)')
           .eq('supplier_id', supplierId)
           .eq('store_id', currentStoreId)
           .order('return_date', { ascending: false })
