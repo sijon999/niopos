@@ -14,12 +14,12 @@
 - The target has live data and tenant schema. The CLI history does not prove
   which SQL source created current objects or whether effects are complete.
 - No migration was executed and no migration history was modified.
-- A complete catalog refresh is blocked because CLI temporary-role password
-  authentication failed. `SUPABASE_DB_PASSWORD` is absent from checked
-  process/user/machine env and dotenv files; SecretManagement is unavailable.
-  Supabase MCP initialization returned HTTP 404. Use the secure prompt
-  procedure in [DATABASE_OBJECT_AUDIT.md](./DATABASE_OBJECT_AUDIT.md), or an
-  authorized read-only connection. No Production execution is recommended.
+- Targeted catalog queries now succeed through the Supabase connector, which
+  identifies the project as `niopos`, PostgreSQL 17.11. Its session is
+  `postgres` with `transaction_read_only=off`; only SELECT statements have
+  been used. It is not an enforced read-only role. Full source-to-live
+  comparison, least-privilege review, and staging validation remain
+  incomplete. No production execution is recommended.
 
 See [DATABASE_OBJECT_AUDIT.md](./DATABASE_OBJECT_AUDIT.md) for all 45 exact
 versions, source effects, dependencies, and current fingerprints.
@@ -66,9 +66,9 @@ migrations after compatibility review.
 | Gate | Required result before proceeding | Stop condition |
 |---|---|---|
 | Target identity | Every command explicitly uses `jlujbzfyobfskfepjkdt`; no other project ref in shell/config/CI. | Any ambiguity or ref mismatch. |
-| Database access | Authorized read-only SQL/catalog role can capture all required definitions. Configure the password through the secure prompt or an approved secret manager; do not request secrets in chat. | CLI temp-role authentication still fails or role visibility is incomplete. |
+| Database access | An enforced least-privilege read-only SQL/catalog role can capture all required definitions. | Only write-capable `postgres` access is available, or role visibility is incomplete. |
 | Ledger/effect baseline | Reconcile all 116 local versions, 71 recorded versions and 45 missing versions; capture deployment evidence and complete effect fingerprints. | Any partial migration, unexplained difference, or unsupported “applied” claim. |
-| Ownership | Resolve three profile/store conflicts and map every row whose ownership is required; leave unknown rows nullable and unchanged. | Any guessed owner, missing map, inconsistent same-store relation, or count mismatch. |
+| Ownership | Map every row whose ownership is required; leave unknown rows nullable and unchanged. Three previously counted non-owner profile/store discrepancies are cashier memberships verified against all three `store_memberships` rows. | Any guessed owner, missing map, inconsistent same-store relation, or count mismatch. |
 | Units | Decide duplicate rows and explicit `pcs` product mappings; create nullable `unit_id` only with an app-compatible transition. | Any label-based or global canonical-ID assumption. |
 | Security | Confirm `public.users` privileges/policies, all RLS/grants, Storage access, and definer function ACLs. | Any broad client grant, bypass, unreviewed SECURITY DEFINER path, or exposure. |
 | Application | Preserve sign-in, approval, employee invitations, POS, purchasing, sales returns, inventory, receipts, CSV import/export, reports and image URLs. | Any caller/signature/shape change without tests or rollout path. |
