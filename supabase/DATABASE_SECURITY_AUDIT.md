@@ -1,7 +1,7 @@
 # NioPOS Database Security Audit
 
 **Target:** `jlujbzfyobfskfepjkdt` only.
-**Evidence date:** 2026-12-06.
+**Evidence date:** 2026-12-06; local credential diagnosis at 00:34 +06.
 **Scope:** read-only schema/policy/grant observations and local source inspection. No writes or migration execution.
 
 ## Executive result
@@ -17,11 +17,15 @@ that check, but they are unsafe latent configuration if grants are later
 added. Do not claim the hash values are exposed or safe; their values were not
 queried.
 
-This is not a complete security certification. A later attempt to refresh
-catalog evidence failed with CLI temporary-role password authentication.
-View grants, default privileges, all public policy composition, all function
-overloads/ACLs, role memberships, and service-key handling still need a
-complete read-only review.
+This is not a complete security certification. The CLI temporary login role
+failed password authentication; `SUPABASE_DB_PASSWORD` was absent from
+process/user/machine environment and checked dotenv files, and no
+SecretManagement module was available. A Supabase MCP initialization also
+failed with HTTP 404. View grants, default privileges, all public policy
+composition, all function overloads/ACLs, role memberships, and service-key
+handling still need a complete read-only review. Do not request or transmit a
+password in chat. Safe setup instructions are in
+[DATABASE_OBJECT_AUDIT.md](./DATABASE_OBJECT_AUDIT.md).
 
 ## `public.users` object
 

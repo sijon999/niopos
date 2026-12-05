@@ -2,7 +2,7 @@
 
 **Target:** `jlujbzfyobfskfepjkdt` only
 **Repository branch:** `main`
-**Evidence date:** 2026-12-06
+**Evidence date:** 2026-12-06, credential diagnosis at 00:34 +06
 **Writes:** none. This report does not authorize migration-history repair or migration execution.
 
 ## Evidence limits
@@ -23,6 +23,66 @@ Earlier repository reports that state “the remote ledger is absent” or
 “zero stores/four profiles” are stale relative to the latest CLI history and
 read-only counts. The current CLI lists remote versions; direct DB confirmation
 of the ledger table/count still needs working DB catalog access.
+
+## Credential diagnosis and safe setup
+
+The local availability check did not retrieve or print any credential value:
+
+- `SUPABASE_DB_PASSWORD` was absent from the current process, user, and
+  machine environment scopes.
+- The checked repository dotenv locations contained no
+  `SUPABASE_DB_PASSWORD` key.
+- `Microsoft.PowerShell.SecretManagement` is not installed, so no local
+  SecretManagement vault could be checked.
+- The CLI error was `FATAL: password authentication failed` for the
+  project-scoped temporary login role `cli_login_postgres` at the Supabase
+  pooler. The CLI migration-list operation still succeeds, which only
+  establishes management-API access; it does not establish database
+  authentication.
+- A Supabase MCP connection attempt failed during server initialization with
+  HTTP 404 and did not provide an alternative SQL channel.
+
+The evidence supports that the CLI has no verified working database password
+in the checked local sources. It cannot distinguish an unset password from a
+stale/wrong password held by the CLI temporary-login mechanism. The contents
+of `supabase/.temp/pooler-url` were deliberately not inspected because that
+cache file may contain credentials. Do not rotate the production database
+password merely to continue this audit; if the owner determines it must be
+reset, first assess and coordinate updates to all dependent connections.
+
+### User-side setup (do not send the password in chat)
+
+1. The authorized project owner should obtain the current database password
+   from the target project's Dashboard at
+   `https://supabase.com/dashboard/project/jlujbzfyobfskfepjkdt/settings/database`
+   or inject it from an already approved secret manager. If it is unknown,
+   resetting it is an owner decision and may require updating other database
+   clients.
+2. In a private PowerShell terminal in the repository, enter the password
+   through a secure prompt and run a metadata-only query. This process-scoped
+   variable is cleared in `finally`; the password is not part of command
+   history or command-line arguments:
+
+   ```powershell
+   $secure = Read-Host -Prompt 'Database password for jlujbzfyobfskfepjkdt' -AsSecureString
+   $bstr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure)
+   try {
+     $env:SUPABASE_DB_PASSWORD = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($bstr)
+     npx supabase db query --linked --project-ref jlujbzfyobfskfepjkdt --output-format json "SELECT current_database(), current_user, current_setting('server_version');"
+   } finally {
+     Remove-Item Env:SUPABASE_DB_PASSWORD -ErrorAction SilentlyContinue
+     [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($bstr)
+     $secure.Dispose()
+   }
+   ```
+
+3. If this succeeds, proceed with SELECT-only catalog fingerprints, still
+   pinned to `jlujbzfyobfskfepjkdt`. Do not run `db push`, migration repair,
+   DDL, DML, reset, or any write-capable function.
+4. If authentication still fails, stop and have the project owner verify
+   whether the database password is current and the CLI login role is
+   functioning. Do not paste credentials, place them in a repository file,
+   use `setx`, or pass them as a `--password` command-line argument.
 
 ## Remote state snapshot
 

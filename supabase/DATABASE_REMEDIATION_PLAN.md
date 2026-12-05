@@ -3,7 +3,8 @@
 **Status: NO-GO for database writes or migration execution.**
 **Target:** Supabase project `jlujbzfyobfskfepjkdt` only.
 **Repository:** `sijon999/niopos`, branch `main`.
-**Evidence refresh:** 2026-12-06. This is a plan, not an authorization to change production.
+**Evidence refresh:** 2026-12-06; credential availability checked at 00:34 +06.
+This is a plan, not an authorization to change production.
 
 No migration, SQL DDL/DML, or migration-history repair was executed. No other
 Supabase project was contacted. The remote migration list was refreshed
@@ -38,7 +39,7 @@ It is **not** to replay all 45 missing files in timestamp order.
 | Missing-version effects | Several absent migrations have partial or matching-looking objects, but object presence does not establish exact source execution. For example, 36/36 named tenant tables have `store_id` plus both expected trigger names, but none has a policy named `store_isolation`; later policy names may be intentional replacements or drift. | Complete a source-to-catalog comparison for all 45. Mark each `present-equivalent`, `absent`, `partial`, `drifted`, or `unsafe/incompatible`; attach evidence. Do not infer ledger history from object names. | Replaying a partly present migration can fail midway or replace newer definitions. Incorrect history repair can conceal missing security behavior. | Requires read-only catalog role and staging. Compare full SQL-visible definitions and test behavior with representative roles. |
 | Purchase-order generator mismatch | `20261101190000_shorten_purchase_order_numbers.sql` searches for an old `clock_timestamp()` assignment and raises if it is absent. Current `complete_purchase_order(uuid,jsonb,numeric,numeric,numeric,text,text,text)` already has the short random identifier and conflict retry loop. | Do not replay this text-replacement migration and do not mark it applied from that marker alone. Compare the complete live function to the exact expected post-migration definition and obtain deployment evidence. If equivalent, consider only a version-specific, reviewed history reconciliation; if not, use a forward replacement tested against callers. | Replacing transaction RPC code can break purchase creation or uniqueness/retry behavior; a bad generator can collide or change printed references. | Requires DB function definition/deployment evidence and application compatibility tests. Test concurrent PO creation and idempotent failure handling in staging. |
 | `public.users` security | `public.users` contains `password_hash`; four broad `anon_*` policies grant true CRUD to `anon` and `authenticated`. RLS is enabled but not forced. Current effective table and column privileges for `anon`, `authenticated`, and `PUBLIC` were false in the last successful privilege check; only `postgres` and `service_role` had grants. No app/component/lib use was found. | Retain table/data; keep client grants revoked. Remove obsolete broad policies in a separately reviewed forward migration after checking dependencies/default privileges and confirm policies cannot be reintroduced. Never query or export hash values. | The policies are not an effective Data API grant at the last check, but could become active if a future grant is added. Accidental exposure can disclose credential material; deleting the table may break unknown dependencies. | Security owner approval required for retention/removal of policy metadata. Validate effective table/column grants, RLS, views/functions, dependencies, and anon/authenticated API denial after any change. |
-| No staging / incomplete catalog access | No isolated staging target is identified. Recent catalog refreshes failed with `DbConfigConnectTempRoleError` / password authentication for the CLI temporary DB role. Migration-list API access still succeeded. | Restore read-only database access through the approved secret store/environment, not chat. Establish isolated staging with synthetic data before testing any candidate. | Production trials may partially apply DDL, change policies, or alter business behavior without safe recovery. | Staging identity, recovery plan, read-only catalog access, and independent review are blocking prerequisites. |
+| No staging / incomplete catalog access | No isolated staging target is identified. `SUPABASE_DB_PASSWORD` is absent from process/user/machine env and checked dotenv files; SecretManagement is unavailable. CLI temp role failed PostgreSQL password authentication; Supabase MCP initialization also returned HTTP 404. | Use the secure prompt/setup procedure in [DATABASE_OBJECT_AUDIT.md](./DATABASE_OBJECT_AUDIT.md), or an approved read-only connector. Never request or transmit the password in chat. Establish isolated staging with synthetic data before testing any candidate. | Production trials may partially apply DDL, change policies, or alter business behavior without safe recovery. | Valid read-only DB auth, staging identity, recovery plan, complete catalog fingerprints, and independent review are blocking prerequisites. |
 
 ## Safe automated work
 
@@ -80,11 +81,11 @@ These are safe repository/evidence tasks and do not write to the database:
 
 1. **Identity and freeze:** only the confirmed target ref; no SQL writes,
    reset, history repair, or alternate project.
-2. **Restore evidence access:** provide a valid `SUPABASE_DB_PASSWORD` via
-   approved secret handling, or use a separately authorized read-only SQL
-   connection; capture the full baseline and reconcile the earlier October
-   26/December 4 reports against December 6 state. Never send DB credentials
-   in chat.
+2. **Restore evidence access:** the project owner should use the
+   process-scoped secure prompt in [DATABASE_OBJECT_AUDIT.md](./DATABASE_OBJECT_AUDIT.md)
+   or a separately authorized read-only SQL connection. Capture the full
+   baseline and reconcile the earlier October 26/December 4 reports against
+   December 6 state. Never send DB credentials in chat.
 3. **Per-version classification:** account for all 116 versions and all 45
    absences; compare source effects and dependencies. Explicitly classify
    each duplicate pair. Do not edit historical SQL.

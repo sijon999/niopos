@@ -15,9 +15,11 @@
   which SQL source created current objects or whether effects are complete.
 - No migration was executed and no migration history was modified.
 - A complete catalog refresh is blocked because CLI temporary-role password
-  authentication failed. Read-only catalog access needs a valid
-  `SUPABASE_DB_PASSWORD` through approved secret handling or an authorized
-  read-only connection. No Production execution is recommended.
+  authentication failed. `SUPABASE_DB_PASSWORD` is absent from checked
+  process/user/machine env and dotenv files; SecretManagement is unavailable.
+  Supabase MCP initialization returned HTTP 404. Use the secure prompt
+  procedure in [DATABASE_OBJECT_AUDIT.md](./DATABASE_OBJECT_AUDIT.md), or an
+  authorized read-only connection. No Production execution is recommended.
 
 See [DATABASE_OBJECT_AUDIT.md](./DATABASE_OBJECT_AUDIT.md) for all 45 exact
 versions, source effects, dependencies, and current fingerprints.
@@ -64,7 +66,7 @@ migrations after compatibility review.
 | Gate | Required result before proceeding | Stop condition |
 |---|---|---|
 | Target identity | Every command explicitly uses `jlujbzfyobfskfepjkdt`; no other project ref in shell/config/CI. | Any ambiguity or ref mismatch. |
-| Database access | Authorized read-only SQL/catalog role can capture all required definitions. Do not request secrets in chat; configure credentials through an approved secret store. | CLI temp-role authentication still fails or role visibility is incomplete. |
+| Database access | Authorized read-only SQL/catalog role can capture all required definitions. Configure the password through the secure prompt or an approved secret manager; do not request secrets in chat. | CLI temp-role authentication still fails or role visibility is incomplete. |
 | Ledger/effect baseline | Reconcile all 116 local versions, 71 recorded versions and 45 missing versions; capture deployment evidence and complete effect fingerprints. | Any partial migration, unexplained difference, or unsupported “applied” claim. |
 | Ownership | Resolve three profile/store conflicts and map every row whose ownership is required; leave unknown rows nullable and unchanged. | Any guessed owner, missing map, inconsistent same-store relation, or count mismatch. |
 | Units | Decide duplicate rows and explicit `pcs` product mappings; create nullable `unit_id` only with an app-compatible transition. | Any label-based or global canonical-ID assumption. |
