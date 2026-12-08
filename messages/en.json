@@ -106,7 +106,9 @@
     "redirectingToSignIn": "Redirecting to sign in...",
     "redirectingToAccount": "Redirecting to the appropriate account page...",
     "noPermission": "Your account does not have permission to access this section.",
-    "signOutFailed": "Unable to sign out"
+    "signOutFailed": "Unable to sign out",
+    "collapseSidebar": "Collapse sidebar",
+    "expandSidebar": "Expand sidebar"
   },
   "dashboard": {
     "title": "Dashboard",

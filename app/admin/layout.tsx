@@ -18,6 +18,7 @@ import {
   Shirt,
   Menu,
   X,
+  PanelLeftClose,
   ChevronDown,
   Moon,
   Sun,
@@ -82,7 +83,12 @@ const dropdownForPath = (pathname: string): string | null => {
     .some((route) => pathname === route || pathname.startsWith(`${route}/`))) {
     return '/admin/inventory';
   }
-  if (pathname === '/admin/reports' || pathname.startsWith('/admin/sales')) {
+  if (
+    pathname === '/admin/pos'
+    || pathname === '/admin/reports'
+    || pathname.startsWith('/admin/reports/')
+    || pathname.startsWith('/admin/sales')
+  ) {
     return '/admin/sales';
   }
   return null;
@@ -96,6 +102,7 @@ export default function AdminLayout({
   const pathname = usePathname();
   const router = useRouter();
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const [langMenuOpen, setLangMenuOpen] = useState(false);
   const [openDropdownId, setOpenDropdownId] = useState<string | null>(() => dropdownForPath(pathname));
@@ -306,7 +313,7 @@ export default function AdminLayout({
 
   const handleNavigationClick = (href: string) => {
     skipRouteDropdownExpansion.current = pathname !== href;
-    setOpenDropdownId(null);
+    setOpenDropdownId(dropdownForPath(href));
     setSidebarOpen(false);
   };
 
@@ -352,12 +359,22 @@ export default function AdminLayout({
     <div className="min-h-screen bg-muted/30">
       {/* Sidebar */}
       <aside
-        className={`fixed top-0 left-0 z-50 h-screen w-64 bg-card border-r border-border transition-transform duration-300 lg:translate-x-0 ${
+        className={`fixed top-0 left-0 z-50 h-screen w-64 ${
+          sidebarCollapsed ? 'lg:w-16' : 'lg:w-64'
+        } bg-card border-r border-border transition-[width,transform] duration-300 lg:translate-x-0 ${
           sidebarOpen ? 'translate-x-0' : '-translate-x-full'
         }`}
       >
-        <div className="flex items-center justify-between h-16 px-5 border-b border-border">
-          <Link href="/" onClick={() => handleNavigationClick('/')} className="flex items-center gap-3">
+        <div className={`flex items-center h-16 border-b border-border ${
+          sidebarCollapsed ? 'justify-center px-0' : 'justify-between px-5'
+        }`}>
+          <Link
+            href="/"
+            onClick={() => handleNavigationClick('/')}
+            aria-label="Nirvul POS home"
+            title={sidebarCollapsed ? 'Nirvul POS' : undefined}
+            className={`flex items-center gap-3 ${sidebarCollapsed ? 'lg:hidden' : ''}`}
+          >
             <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-slate-800 to-black flex items-center justify-center shadow-lg shadow-slate-800/20">
               <Shirt className="w-5 h-5 text-amber-400" />
             </div>
@@ -366,15 +383,40 @@ export default function AdminLayout({
               <p className="text-xs text-muted-foreground">{t('navigation.pos')}</p>
             </div>
           </Link>
+          {sidebarCollapsed && (
+            <button
+              type="button"
+              onClick={() => setSidebarCollapsed(false)}
+              aria-label={t('layout.expandSidebar')}
+              title={t('layout.expandSidebar')}
+              className="hidden lg:flex w-9 h-9 items-center justify-center rounded-xl bg-gradient-to-br from-slate-800 to-black shadow-lg shadow-slate-800/20"
+            >
+              <Shirt className="w-5 h-5 text-amber-400" />
+            </button>
+          )}
+          {!sidebarCollapsed && (
+            <button
+              type="button"
+              onClick={() => setSidebarCollapsed(true)}
+              aria-label={t('layout.collapseSidebar')}
+              title={t('layout.collapseSidebar')}
+              className="hidden lg:flex p-1.5 hover:bg-muted rounded-lg text-muted-foreground hover:text-foreground"
+            >
+              <PanelLeftClose className="w-5 h-5" />
+            </button>
+          )}
           <button
             className="lg:hidden p-1 hover:bg-muted rounded-lg"
+            aria-label={t('layout.collapseSidebar')}
             onClick={() => setSidebarOpen(false)}
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
-        <nav className="p-3 space-y-1 overflow-y-auto h-[calc(100vh-4rem)] scrollbar-thin">
+        <nav className={`p-3 space-y-1 overflow-y-auto h-[calc(100vh-4rem)] scrollbar-thin ${
+          sidebarCollapsed ? 'lg:hidden' : ''
+        }`}>
           {visibleNavItems.map((item) => {
             const isActive = pathname === item.href || (item.children
               ? item.children.some((child) => pathname === child.href || pathname.startsWith(child.href + '/'))
@@ -450,7 +492,7 @@ export default function AdminLayout({
       )}
 
       {/* Main content */}
-      <div className="lg:pl-64">
+      <div className={sidebarCollapsed ? 'lg:pl-16' : 'lg:pl-64'}>
         {/* Top bar */}
         <header className="sticky top-0 z-30 h-16 glass border-b border-border/40">
           <div className="flex items-center justify-between h-full px-4 sm:px-6">

@@ -106,7 +106,9 @@
     "redirectingToSignIn": "সাইন ইন পৃষ্ঠায় নেওয়া হচ্ছে...",
     "redirectingToAccount": "উপযুক্ত অ্যাকাউন্ট পৃষ্ঠায় নেওয়া হচ্ছে...",
     "noPermission": "এই বিভাগে প্রবেশের অনুমতি আপনার অ্যাকাউন্টে নেই।",
-    "signOutFailed": "সাইন আউট করা যায়নি"
+    "signOutFailed": "সাইন আউট করা যায়নি",
+    "collapseSidebar": "সাইডবার ছোট করুন",
+    "expandSidebar": "সাইডবার খুলুন"
   },
   "dashboard": {
     "title": "ড্যাশবোর্ড",
