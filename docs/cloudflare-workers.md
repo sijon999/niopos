@@ -5,7 +5,8 @@ Vercel and local development; use the vinext scripts for Cloudflare.
 
 ## Workers Builds
 
-Connect this repository to a Cloudflare Worker and configure:
+Connect this repository to a Cloudflare Worker and configure `main` as the
+production branch. Configure:
 
 - Build command: `npm run build:vinext`
 - Deploy command: `npx cf deploy --prebuilt`
