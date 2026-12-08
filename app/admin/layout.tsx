@@ -361,50 +361,53 @@ export default function AdminLayout({
       <aside
         className={`fixed top-0 left-0 z-50 h-screen w-64 ${
           sidebarCollapsed ? 'lg:w-16' : 'lg:w-64'
-        } bg-card border-r border-border transition-[width,transform] duration-300 lg:translate-x-0 ${
+        } bg-card border-r border-border transition-[width,transform] duration-300 ease-in-out lg:translate-x-0 ${
           sidebarOpen ? 'translate-x-0' : '-translate-x-full'
         }`}
       >
-        <div className={`flex items-center h-16 border-b border-border ${
-          sidebarCollapsed ? 'justify-center px-0' : 'justify-between px-5'
+        <div className={`flex items-center justify-between px-5 h-16 border-b border-border ${
+          sidebarCollapsed ? 'lg:justify-center lg:px-0' : ''
         }`}>
           <Link
             href="/"
-            onClick={() => handleNavigationClick('/')}
-            aria-label="Nirvul POS home"
-            title={sidebarCollapsed ? 'Nirvul POS' : undefined}
-            className={`flex items-center gap-3 ${sidebarCollapsed ? 'lg:hidden' : ''}`}
+            onClick={(event) => {
+              if (sidebarCollapsed && window.matchMedia('(min-width: 1024px)').matches) {
+                event.preventDefault();
+                setSidebarCollapsed(false);
+                return;
+              }
+              handleNavigationClick('/');
+            }}
+            aria-label={sidebarCollapsed ? t('layout.expandSidebar') : 'Nirvul POS home'}
+            title={sidebarCollapsed ? t('layout.expandSidebar') : undefined}
+            className={`flex min-w-0 items-center gap-3 ${
+              sidebarCollapsed ? 'lg:justify-center lg:gap-0' : ''
+            }`}
           >
             <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-slate-800 to-black flex items-center justify-center shadow-lg shadow-slate-800/20">
               <Shirt className="w-5 h-5 text-amber-400" />
             </div>
-            <div>
+            <div className={`overflow-hidden whitespace-nowrap transition-[max-width,opacity] duration-200 ease-in-out ${
+              sidebarCollapsed ? 'lg:max-w-0 lg:opacity-0' : 'max-w-40 opacity-100'
+            }`}>
               <span className="text-lg font-bold font-heading">Nirvul POS</span>
               <p className="text-xs text-muted-foreground">{t('navigation.pos')}</p>
             </div>
           </Link>
-          {sidebarCollapsed && (
-            <button
-              type="button"
-              onClick={() => setSidebarCollapsed(false)}
-              aria-label={t('layout.expandSidebar')}
-              title={t('layout.expandSidebar')}
-              className="hidden lg:flex w-9 h-9 items-center justify-center rounded-xl bg-gradient-to-br from-slate-800 to-black shadow-lg shadow-slate-800/20"
-            >
-              <Shirt className="w-5 h-5 text-amber-400" />
-            </button>
-          )}
-          {!sidebarCollapsed && (
-            <button
-              type="button"
-              onClick={() => setSidebarCollapsed(true)}
-              aria-label={t('layout.collapseSidebar')}
-              title={t('layout.collapseSidebar')}
-              className="hidden lg:flex p-1.5 hover:bg-muted rounded-lg text-muted-foreground hover:text-foreground"
-            >
-              <PanelLeftClose className="w-5 h-5" />
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={() => setSidebarCollapsed(true)}
+            disabled={sidebarCollapsed}
+            aria-label={t('layout.collapseSidebar')}
+            title={t('layout.collapseSidebar')}
+            className={`hidden lg:flex shrink-0 items-center justify-center overflow-hidden rounded-lg text-muted-foreground transition-[width,opacity,padding] duration-200 ease-in-out hover:bg-muted hover:text-foreground ${
+              sidebarCollapsed
+                ? 'w-0 p-0 opacity-0 pointer-events-none'
+                : 'w-8 p-1.5 opacity-100'
+            }`}
+          >
+            <PanelLeftClose className="h-5 w-5 shrink-0" />
+          </button>
           <button
             className="lg:hidden p-1 hover:bg-muted rounded-lg"
             aria-label={t('layout.collapseSidebar')}
@@ -415,7 +418,7 @@ export default function AdminLayout({
         </div>
 
         <nav className={`p-3 space-y-1 overflow-y-auto h-[calc(100vh-4rem)] scrollbar-thin ${
-          sidebarCollapsed ? 'lg:hidden' : ''
+          sidebarCollapsed ? 'lg:px-2' : ''
         }`}>
           {visibleNavItems.map((item) => {
             const isActive = pathname === item.href || (item.children
@@ -423,22 +426,42 @@ export default function AdminLayout({
               : pathname.startsWith(item.href + '/'));
             if (item.children) {
               const submenuOpen = openDropdownId === item.href;
+              const handleGroupClick = () => {
+                if (sidebarCollapsed && window.matchMedia('(min-width: 1024px)').matches) {
+                  setSidebarCollapsed(false);
+                  setOpenDropdownId(item.href);
+                  return;
+                }
+                setOpenDropdownId(submenuOpen ? null : item.href);
+              };
               return (
                 <div key={item.href}>
                   <button
-                    onClick={() => setOpenDropdownId(submenuOpen ? null : item.href)}
-                    aria-expanded={submenuOpen}
-                    className={`flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-all w-full ${
+                    onClick={handleGroupClick}
+                    aria-expanded={!sidebarCollapsed && submenuOpen}
+                    aria-label={sidebarCollapsed ? t(item.labelKey) : undefined}
+                    title={sidebarCollapsed ? t(item.labelKey) : undefined}
+                    className={`flex items-center gap-3 px-3 rounded-lg py-2.5 text-sm font-medium transition-[padding,gap,background-color,color] duration-300 ease-in-out w-full ${
+                      sidebarCollapsed ? 'lg:justify-center lg:gap-0 lg:px-0' : ''
+                    } ${
                       isActive
                         ? 'bg-gradient-to-r from-slate-800 to-black text-white shadow-md shadow-slate-800/20'
                         : 'text-muted-foreground hover:bg-muted hover:text-foreground'
                     }`}
                   >
                     <item.icon className="w-4 h-4 shrink-0" />
-                    {t(item.labelKey)}
-                    <ChevronRight className={`w-4 h-4 ml-auto transition-transform ${submenuOpen ? 'rotate-90' : ''}`} />
+                    <span className={`overflow-hidden whitespace-nowrap transition-[max-width,opacity] duration-200 ease-in-out ${
+                      sidebarCollapsed ? 'lg:max-w-0 lg:opacity-0' : 'max-w-40 opacity-100'
+                    }`}>
+                      {t(item.labelKey)}
+                    </span>
+                    <ChevronRight className={`h-4 w-4 transition-[transform,width,opacity] duration-200 ease-in-out ${
+                      submenuOpen ? 'rotate-90' : ''
+                    } ${
+                      sidebarCollapsed ? 'lg:ml-0 lg:w-0 lg:opacity-0' : 'ml-auto opacity-100'
+                    }`} />
                   </button>
-                  {submenuOpen && (
+                  {submenuOpen && !sidebarCollapsed && (
                     <div className="ml-4 mt-1 space-y-0.5">
                       {item.children.map((child) => {
                         const childActive = pathname === child.href || pathname.startsWith(child.href + '/');
@@ -469,14 +492,22 @@ export default function AdminLayout({
                 key={item.href}
                 href={item.href}
                 onClick={() => handleNavigationClick(item.href)}
-                className={`flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-all ${
+                aria-label={sidebarCollapsed ? t(item.labelKey) : undefined}
+                title={sidebarCollapsed ? t(item.labelKey) : undefined}
+                className={`flex items-center gap-3 px-3 rounded-lg py-2.5 text-sm font-medium transition-[padding,gap,background-color,color] duration-300 ease-in-out ${
+                  sidebarCollapsed ? 'lg:justify-center lg:gap-0 lg:px-0' : ''
+                } ${
                   isActive
                     ? 'bg-gradient-to-r from-slate-800 to-black text-white shadow-md shadow-slate-800/20'
                     : 'text-muted-foreground hover:bg-muted hover:text-foreground'
                 }`}
               >
                 <item.icon className="w-4 h-4 shrink-0" />
-                {t(item.labelKey)}
+                <span className={`overflow-hidden whitespace-nowrap transition-[max-width,opacity] duration-200 ease-in-out ${
+                  sidebarCollapsed ? 'lg:max-w-0 lg:opacity-0' : 'max-w-40 opacity-100'
+                }`}>
+                  {t(item.labelKey)}
+                </span>
               </Link>
             );
           })}
@@ -492,7 +523,9 @@ export default function AdminLayout({
       )}
 
       {/* Main content */}
-      <div className={sidebarCollapsed ? 'lg:pl-16' : 'lg:pl-64'}>
+      <div className={`transition-[padding] duration-300 ease-in-out ${
+        sidebarCollapsed ? 'lg:pl-16' : 'lg:pl-64'
+      }`}>
         {/* Top bar */}
         <header className="sticky top-0 z-30 h-16 glass border-b border-border/40">
           <div className="flex items-center justify-between h-full px-4 sm:px-6">
