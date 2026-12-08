@@ -17,6 +17,11 @@ variables in Cloudflare. They are required while building the app. Set
 `SUPABASE_SERVICE_ROLE_KEY` as a runtime secret if the admin employee API is
 used. Never use a service-role key in a `NEXT_PUBLIC_` variable or commit `.env`.
 
+Use the single Supabase project `jlujbzfyobfskfepjkdt`
+(`https://jlujbzfyobfskfepjkdt.supabase.co`) for production and Worker preview
+deployments. Cloudflare preview deployments do not create or require a Supabase
+preview/database branch; they connect to the same project.
+
 Deploy to the Worker’s `workers.dev` URL and verify the app before attaching a
 production custom domain.
 
