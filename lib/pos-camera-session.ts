@@ -42,25 +42,31 @@ export function createPOSCameraSession(
     video.srcObject = null;
   };
 
-  const started = decodeFromConstraints(
-    {
-      audio: false,
-      video: {
-        facingMode: { ideal: direction },
-        width: { ideal: 1280 },
-        height: { ideal: 720 },
-      },
+  const onResult = (result?: BarcodeResult) => {
+    if (!result || cancelled || scanned) return;
+    const barcode = result.getText().trim();
+    if (!barcode) return;
+    scanned = true;
+    stop();
+    onDetected(barcode);
+  };
+
+  const preferredConstraints: MediaStreamConstraints = {
+    audio: false,
+    video: {
+      facingMode: { ideal: direction },
+      width: { ideal: 1280 },
+      height: { ideal: 720 },
     },
-    video,
-    (result) => {
-      if (!result || cancelled || scanned) return;
-      const barcode = result.getText().trim();
-      if (!barcode) return;
-      scanned = true;
-      stop();
-      onDetected(barcode);
-    }
-  ).then((nextControls) => {
+  };
+
+  const activeDecode = decodeFromConstraints(preferredConstraints, video, onResult).catch((error) => {
+    const errorName = error instanceof Error ? error.name : '';
+    if (errorName !== 'NotFoundError' && errorName !== 'DevicesNotFoundError') throw error;
+    return decodeFromConstraints({ audio: false, video: true }, video, onResult);
+  });
+
+  const started = activeDecode.then((nextControls) => {
     controls = nextControls;
     if (cancelled) stop();
   });

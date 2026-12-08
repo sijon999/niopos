@@ -455,6 +455,7 @@ export type BarcodeHistory = {
 
 export type CartItem = {
   product_id: string;
+  variant_id?: string | null;
   name: string;
   sku?: string | null;
   price: number;

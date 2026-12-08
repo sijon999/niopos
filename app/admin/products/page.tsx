@@ -250,7 +250,10 @@ export default function ProductsPage() {
         p.brands?.name?.toLowerCase().includes(q) ||
         p.categories?.name?.toLowerCase().includes(q);
       const matchesBrand = brandFilter === 'all' || p.brand_id === brandFilter;
-      const matchesCategory = categoryFilter === 'all' || p.category_id === categoryFilter;
+      const matchesCategory = categoryFilter === 'all'
+        || p.category_id === categoryFilter
+        || (categories.find((category) => category.id === categoryFilter)?.parent_id === null
+          && categories.some((category) => category.id === p.category_id && category.parent_id === categoryFilter));
       const matchesType = typeFilter === 'all' || p.product_type === typeFilter;
       let matchesStock = true;
       if (stockFilter === 'in') matchesStock = p.stock > p.min_stock;
@@ -258,7 +261,7 @@ export default function ProductsPage() {
       else if (stockFilter === 'out') matchesStock = p.stock <= 0;
       return matchesSearch && matchesBrand && matchesCategory && matchesType && matchesStock;
     });
-  }, [products, debouncedSearch, brandFilter, categoryFilter, stockFilter, typeFilter, showInvalidNames]);
+  }, [products, categories, debouncedSearch, brandFilter, categoryFilter, stockFilter, typeFilter, showInvalidNames]);
 
   const invalidNameCount = products.filter((p) => !p.is_deleted && !isValidProductName(p.name)).length;
   const totalPages = Math.ceil(filtered.length / pageSize);
@@ -1063,7 +1066,24 @@ export default function ProductsPage() {
                     <Label>{t('products.category')}</Label>
                     <select value={formData.category_id} onChange={(e) => setFormData({ ...formData, category_id: e.target.value })} className="w-full h-10 rounded-md border border-input bg-background px-3 text-sm">
                       <option value="">{t('products.selectCategory')}</option>
-                      {categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+                       {categories.filter((category) => !category.parent_id).map((parent) => (
+                         <optgroup key={parent.id} label={parent.name}>
+                           <option value={parent.id}>{parent.name}</option>
+                           {categories
+                             .filter((category) => category.parent_id === parent.id)
+                             .map((subcategory) => (
+                               <option key={subcategory.id} value={subcategory.id}>
+                                 └─ {subcategory.name}
+                               </option>
+                             ))}
+                         </optgroup>
+                       ))}
+                       {categories
+                         .filter((category) => category.parent_id
+                           && !categories.some((parent) => parent.id === category.parent_id))
+                         .map((category) => (
+                           <option key={category.id} value={category.id}>└─ {category.name}</option>
+                         ))}
                     </select>
                   </div>
                   <div className="space-y-2">
