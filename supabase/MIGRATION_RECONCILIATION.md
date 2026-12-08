@@ -1,19 +1,86 @@
 # NioPOS Migration History Reconciliation
 
-Current status, 2026-12-04: 116 timestamped migration files are present. The
+Current live status, 2026-12-08: 116 timestamped migration files are present. The
 automated name/hash/DML/ownership/destructive-DDL scan covered all 116 files;
 no duplicate timestamp prefixes were found, but 12 pairs have identical
-contents under distinct versions. The detailed semantic dispositions for
-the first 32 files are followed by a review of the other nine absent versions
-older than the remote watermark.
-A read-only version inventory for `jlujbzfyobfskfepjkdt` found 71 local
-versions in the remote ledger and 45 absent; the latest recorded version is
-`20261201140000`. Of the 45, 41 precede that watermark and four follow it.
-`db push --dry-run` fails on the out-of-order gaps. Some expected objects are
-present, some are absent, and exact definitions/history remain unverified.
+contents under distinct versions. The detailed source timeline covers the
+early absent versions; the nine late pre-watermark gaps and four post-watermark
+gaps are separately assessed below. Remote effect fingerprints remain
+incomplete for most versions.
+A read-only version inventory for `jlujbzfyobfskfepjkdt` found 72 local
+versions in the remote ledger and 44 absent; the latest recorded version is
+`20261201140000`. Of the 44, 40 precede that watermark and four follow it.
+The prior `db push --dry-run` failed on out-of-order gaps. Some expected
+effects are present, some are absent, and exact definitions/history remain
+unverified.
 No migration, history repair, or remote write was performed. A filename,
 ledger entry, or object-presence check alone is not proof that a complete
 migration ran.
+
+## Live read-only update (2026-12-08)
+
+A fresh CLI inventory found 116 local migration files, 72 remote ledger
+versions, and 44 local versions absent remotely. The latest remote version is
+`20261201140000`; 40 missing versions precede that watermark and four follow.
+The exact missing versions are:
+
+```text
+20260810042844 20260813034825 20260907042516 20260913041549
+20260917054040 20260918033021 20261001182330 20261001185741
+20261001190222 20261003090642 20261003091128 20261004171822
+20261004171859 20261004174028 20261005102547 20261024150000
+20261024160000 20261024170000 20261024180000 20261024190000
+20261025001500 20261025002000 20261025003000 20261025004000
+20261025005000 20261025006000 20261025007000 20261025008000
+20261025009000 20261026000000 20261027000000 20261029020000
+20261029030000 20261101000000 20261101190000 20261101191000
+20261101200000 20261103011000 20261125084826 20261127000000
+20261201140100 20261201150000 20261201151000 20261202165700
+```
+
+The source effects and risk dispositions for each version are documented in
+the migration timeline below. Ledger absence is not proof that the migration's
+effects are absent. For the early missing versions in the timeline, exact
+remote object/function/policy fingerprints are generally unavailable; their
+production-effect state is **unknown**, not presumed absent or applied.
+Of the 44 absent files, `20260810042844_rebrand_to_clothing_store.sql` is the
+one explicitly clothing-branded/data-seeding migration. The others cover
+generic POS/ERP, inventory, tenant/auth, reporting, storage, and business
+branch behavior. The `store_branches` migrations are application-level
+multi-tenant POS features, not Supabase Preview/Database Branching.
+
+The Supabase GitHub integration's production log for `main` on 2026-12-08
+shows the observed failure in `20260810042844_rebrand_to_clothing_store.sql`
+is its category `INSERT`: `SQLSTATE 42501: A store_id is required for trusted
+backend writes`. The products `ON CONFLICT (sku)` statement was not reached.
+The migration may have attempted its earlier settings update; the integration
+transaction/rollback behavior and the provenance of current settings are not
+verified.
+
+Separately, the previously captured `products` indexes are store-scoped
+partial SKU unique indexes: one on `(store_id, sku)` where `store_id IS NOT
+NULL`, and one on `(sku)` where `store_id IS NULL`. There is no unconditional
+unique constraint on `sku`, so the later products insert's
+`ON CONFLICT (sku) DO NOTHING` may fail if execution reaches it. This is a
+separate potential incompatibility, not the failure observed in the workflow.
+Do not edit or replay this historical clothing migration; it is explicitly
+excluded from production execution.
+
+That migration is absent from the remote ledger, but production currently has
+28 rows matching its clothing SKUs and one StyleBazaar settings row. These
+matching rows do not prove complete application or establish that they may be
+overwritten or removed. Preserve them unchanged; do not replay, edit, or
+repair the migration history.
+
+The Supabase Dashboard identifies `main` as the production branch linked to
+GitHub `main`; automatic branching is disabled/unavailable on the Free plan,
+and no preview branches are listed. The production integration's separate
+`Deploy to production` setting is enabled. An earlier branch-list API response
+also returned a non-persistent object named `main` with `MIGRATIONS_FAILED`
+and the same project reference; its relationship to the Dashboard production
+branch remains unresolved. Do not delete or modify the production branch.
+No migration, history repair, or production data write was performed by this
+agent.
 
 ## Classification meanings
 
@@ -79,22 +146,91 @@ source level and compared with these bounded live fingerprints:
 The four absent versions after the watermark are not out of order, but are
 also not approved for execution:
 
-- `20261201140100`: supplier-history delete guard function/trigger are absent.
-- `20261201150000`: branch tables are absent. The source creates a default
-  branch per store, assigns existing transaction rows to it, and initializes
-  branch inventory from product stock. That is a data migration, not
-  schema-only work; preconditions and default-branch semantics require staged
-  before/after counts.
-- `20261201151000`: branch-aware RPC wrappers depend on
-  `set_current_transaction_branch(uuid)`, which is absent, and on the branch
-  schema.
-- `20261202165700`: `get_dashboard_inventory_summary()` is absent while
-  `get_dashboard_inventory_totals()` exists; the source changes the latter
-  into a wrapper and changes reporting behavior.
+| Version | Source effect and migration-time data impact | Current live evidence / conflict | Disposition |
+|---|---|---|---|
+| `20261201140100` | Adds a supplier-history delete guard function/trigger; no existing rows are backfilled. It changes future supplier-delete behavior. | Function and trigger are absent. Supplier history and exact trigger behavior still need staging coverage. | **REQUIRES REVIEW**; validate blocked deletes and unaffected suppliers before any rollout. |
+| `20261201150000` | Creates business branches, a default branch per store, assigns existing transaction rows, and initializes branch inventory from product stock. This is a data migration, not schema-only. | Branch tables are absent. It could alter historical transaction attribution and inventory starting quantities. This is a POS feature, not Supabase preview/database branching. | **BLOCKED** pending exact per-store before/after counts, reconciliation, and staging. |
+| `20261201151000` | Adds branch-aware RPC wrappers; no independent backfill identified. | Depends on the branch schema and `set_current_transaction_branch(uuid)`, which is absent. | **BLOCKED** until branch schema, RPC dependencies, caller compatibility, and staging behavior are verified. |
+| `20261202165700` | Replaces dashboard inventory-summary behavior with a wrapper; no row DML identified. | `get_dashboard_inventory_summary()` is absent while `get_dashboard_inventory_totals()` exists. Exact live definitions, grants, and caller expectations are unverified. | **REQUIRES REVIEW**; compare function/ACL signatures and dashboard result shape in staging first. |
+
+## Continuation checks and execution decision (2026-12-08)
+
+Fresh SQL Editor checks were run against the Dashboard project URL for
+`jlujbzfyobfskfepjkdt`. The session was `postgres` with
+`transaction_read_only=off`; every query issued in this continuation was a
+`SELECT`. The Supabase MCP route still requires authentication, and the local
+Supabase CLI, `psql`, Docker, and Podman are unavailable. There is no isolated
+database here for branch migration rehearsal.
+
+The migration-ledger query returned 72 remote versions. Comparing that result
+with the 116 local files confirms all 44 versions listed above are absent
+from the ledger. The existing per-version timeline is the source disposition
+matrix: 17 are **BLOCKED**, 8 **SUPERSEDED**, 11 **REQUIRES REVIEW**, and 8
+have mixed/unknown live-effect status. These are not assertions that a
+version's SQL did or did not partially affect production. No missing version
+can currently be called verified-already-applied or required; none is safe to
+apply or mark applied from the available fingerprints.
+
+The live branch schema remains absent: `branches`, `branch_inventory`,
+`store_branches`, `set_current_transaction_branch(uuid)`, and the checked
+branch-specific stock-adjustment RPC are missing. No `branch_id` column was
+found on the checked `sales`, `purchases`, `stock_adjustments`, or
+`stock_reconciliations` tables.
+
+Read-only ownership counts for the branch migration's affected rows:
+
+| Table | Rows | `store_id IS NULL` |
+|---|---:|---:|
+| `products` | 3,616 | 28 |
+| `purchases` | 473 | 2 |
+| `purchase_items` | 490 | 5 |
+| `sales` | 2,825 | 15 |
+| `sale_items` | 5,306 | 21 |
+| `stock_movements` | 9,468 | 39 |
+| `stock_reconciliations` | 642 | 2 |
+
+The current raw product count implies 3,588 store-owned products, while an
+earlier audit recorded 3,555. The difference is unreconciled; do not use
+either count as the branch-inventory expected row count until the snapshot
+and query filters are reconciled.
+
+Other checked branch-backfill tables had no unowned rows. The branch migration
+seeds inventory only for products with a `store_id`, so its initial stock
+copy would omit the 28 unowned products. It backfills transaction `branch_id`
+only where a matching store/default branch exists, then installs
+`assign_transaction_branch_id()` triggers. Those triggers reject writes on
+rows without a `store_id`; the unowned historical rows must remain untouched
+and their future update behavior needs an explicit compatibility decision.
+The SQL is wrapped in `BEGIN`/`COMMIT`, but only an isolated run can verify
+executor rollback behavior; a successful-commit rollback plan has not been
+tested. Do not execute it.
+
+For `products`, `categories`, `customers`, and `sales`, RLS is enabled and
+forced, `anon` has no table privileges, and `authenticated` has table CRUD
+privileges. Those tables still have 16 permissive unconditional anon policies
+(four commands per table, with roles `{anon,authenticated}`); no grant was
+added. Across public tables/views, the catalog reports 60 unconditional anon
+policies but no objects with anon table grants and no anon-granted public
+object with RLS disabled. Separately, `storage.objects` has RLS enabled,
+anon table SELECT/INSERT/UPDATE/DELETE grants, and an anon SELECT policy
+restricted to the `product-images` bucket; no anon write policy was returned.
+No public `SECURITY DEFINER` function was executable by `anon` in the
+catalog check. These findings do not replace a full policy, storage, and
+function-body review; do not grant anon access or change policies from this
+snapshot.
+
+The live `/admin/stock-reconciliation` page rendered UI content, but a reload
+captured zero browser XHR/fetch calls (including requests to the configured
+Supabase project). Local source does issue queries to `branches`,
+`branch_inventory`, `stock_adjustments`, and
+`perform_stock_adjustment_for_branch`. Therefore the deployed page/runtime
+has not been verified against this repository or the checked database.
+Authenticated CRUD and cross-store behavior remain untested; no production
+write or test transaction was performed.
 
 ## Conditional execution order (not approved to run)
 
-There is no safe `db push` sequence while the 41 earlier gaps remain
+There is no safe `db push` sequence while the 40 earlier gaps remain
 unreconciled. Do not repair them by inference or execute them with
 `--include-all`. After complete per-version baseline reconciliation and
 staging/recovery approval, the known post-watermark dependency order is:
@@ -396,14 +532,14 @@ remotely; do not assume an audit facility or allow client-forged audit records.
 
 ## Remote migration-history comparison
 
-On 2026-12-04, `supabase migration list --linked --project-ref
-jlujbzfyobfskfepjkdt` returned 71 locally known versions in the remote
-migration ledger and 45 local versions with no matching remote version. The
-latest recorded version is `20261201140000`. Of the 45 absent versions, 41
+On 2026-12-08, `supabase migration list --project-ref
+jlujbzfyobfskfepjkdt` returned 72 locally known versions in the remote
+migration ledger and 44 local versions with no matching remote version. The
+latest recorded version is `20261201140000`. Of the 44 absent versions, 40
 have timestamps earlier than that latest version; the remaining four are
 later. `supabase db push --dry-run --project-ref
 jlujbzfyobfskfepjkdt` exited with `DbPushMissingRemoteError` and listed those
-41 historical gaps, including the blocked
+40 historical gaps, including the blocked
 `20261024170000_add_store_tenant_isolation.sql`.
 
 This is a ledger comparison only. The recorded versions have not been
@@ -462,7 +598,7 @@ the complete catalog fingerprint remains outstanding.
 ## Exact blockers
 
 1. Target and environment are confirmed by the operator, but the complete
-   remote baseline is not: 45 of 116 local versions are absent, including 41
+   remote baseline is not: 44 of 116 local versions are absent, including 40
    versions older than the latest recorded version. Deployment evidence and
    complete per-version fingerprints are unavailable.
 2. The current Auth trigger binds
