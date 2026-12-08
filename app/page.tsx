@@ -30,7 +30,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
 import { Card } from '@/components/ui/card';
-import { usePOSStore } from '@/store/pos-store';
+import { getCartItemId, usePOSStore } from '@/store/pos-store';
 import { useAuth } from '@/components/providers';
 import { supabase } from '@/lib/supabase';
 import type { Product, Category } from '@/types';
@@ -614,8 +614,10 @@ export default function LandingPage() {
                     <Link href="/shop" onClick={() => setCartOpen(false)}>Start Shopping</Link>
                   </Button>
                 </div>
-              ) : cart.map((item) => (
-                <div key={item.product_id} className="flex items-center gap-3 p-2 rounded-lg border border-border/40">
+              ) : cart.map((item) => {
+                const cartItemId = getCartItemId(item);
+                return (
+                <div key={cartItemId} className="flex items-center gap-3 p-2 rounded-lg border border-border/40">
                   {item.image_url ? (
                     <NextImage src={item.image_url} alt={item.name} width={40} height={40} className="w-10 h-10 rounded-lg object-cover shrink-0" />
                   ) : (
@@ -628,13 +630,14 @@ export default function LandingPage() {
                     <p className="text-xs text-muted-foreground">৳{item.price}</p>
                   </div>
                   <div className="flex items-center gap-1">
-                    <Button size="icon" variant="outline" className="h-7 w-7" onClick={() => updateQuantity(item.product_id, item.quantity - 1)}><Minus className="w-3 h-3" /></Button>
+                    <Button size="icon" variant="outline" className="h-7 w-7" onClick={() => updateQuantity(cartItemId, item.quantity - 1)}><Minus className="w-3 h-3" /></Button>
                     <span className="w-8 text-center text-sm">{item.quantity}</span>
-                    <Button size="icon" variant="outline" className="h-7 w-7" onClick={() => updateQuantity(item.product_id, item.quantity + 1)}><Plus className="w-3 h-3" /></Button>
+                    <Button size="icon" variant="outline" className="h-7 w-7" onClick={() => updateQuantity(cartItemId, item.quantity + 1)}><Plus className="w-3 h-3" /></Button>
                   </div>
-                  <Button size="icon" variant="ghost" className="h-7 w-7 text-rose-600" onClick={() => removeFromCart(item.product_id)}><Trash2 className="w-3 h-3" /></Button>
+                  <Button size="icon" variant="ghost" className="h-7 w-7 text-rose-600" onClick={() => removeFromCart(cartItemId)}><Trash2 className="w-3 h-3" /></Button>
                 </div>
-              ))}
+                );
+              })}
             </div>
             {cart.length > 0 && (
               <div className="p-4 border-t border-border space-y-3">

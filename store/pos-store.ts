@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
-import type { CartItem, Product, Customer } from '@/types';
+import type { CartItem, Product, ProductVariant, Customer } from '@/types';
 
 type PendingSaleAttempt = {
   fingerprint: string;
@@ -41,6 +41,18 @@ export function clampCartQuantity(quantity: number, stock: number): number {
   return Math.max(1, Math.min(normalizedQuantity, normalizedStock));
 }
 
+export function isValidDueSaleCustomer(
+  paymentMethod: string,
+  customer: Pick<Customer, 'name' | 'phone'> | null
+): boolean {
+  if (paymentMethod !== 'due') return true;
+  return Boolean(customer?.name?.trim() && customer?.phone?.trim());
+}
+
+export function getCartItemId(item: Pick<CartItem, 'product_id' | 'variant_id'>): string {
+  return item.variant_id ? `${item.product_id}::variant::${item.variant_id}` : item.product_id;
+}
+
 type POSState = {
   ownerId: string | null;
   cart: CartItem[];
@@ -55,11 +67,11 @@ type POSState = {
   paidAmount: number;
   pendingSaleAttempt: PendingSaleAttempt | null;
   setAuthUserId: (userId: string | null) => void;
-  addToCart: (product: Product) => void;
+  addToCart: (product: Product, variant?: ProductVariant) => void;
   restoreHeldSale: (snapshot: HeldSaleSnapshot) => void;
-  removeFromCart: (productId: string) => void;
-  updateQuantity: (productId: string, quantity: number) => void;
-  updateItemDiscount: (productId: string, discountType: 'percentage' | 'fixed', discountValue: number) => void;
+  removeFromCart: (cartItemId: string) => void;
+  updateQuantity: (cartItemId: string, quantity: number) => void;
+  updateItemDiscount: (cartItemId: string, discountType: 'percentage' | 'fixed', discountValue: number) => void;
   clearCart: () => void;
   setCustomer: (customer: Customer | null) => void;
   setDiscount: (discount: number) => void;
@@ -108,30 +120,41 @@ export const usePOSStore = create<POSState>()(
           pendingSaleAttempt: null,
         }),
 
-      addToCart: (product) => {
+      addToCart: (product, variant) => {
         const cart = get().cart;
-        const existing = cart.find((item) => item.product_id === product.id);
+        const cartItemId = getCartItemId({ product_id: product.id, variant_id: variant?.id });
+        const existing = cart.find((item) => getCartItemId(item) === cartItemId);
+        const stock = variant ? variant.stock_quantity : product.stock;
+        if (stock <= 0) return;
         if (existing) {
-          if (existing.quantity >= product.stock) return;
+          if (existing.quantity >= stock) return;
           set({
             cart: cart.map((item) =>
-              item.product_id === product.id
+              getCartItemId(item) === cartItemId
                 ? { ...item, quantity: item.quantity + 1 }
                 : item
             ),
           });
         } else {
+          const variantDetails = variant
+            ? [variant.size, variant.color, variant.material, variant.weight, variant.design]
+              .filter((detail): detail is string => Boolean(detail?.trim()))
+              .join(' / ')
+            : '';
           set({
             cart: [
               ...cart,
               {
                 product_id: product.id,
-                name: product.name,
-                sku: product.sku,
-                price: product.discount_price || product.selling_price,
+                variant_id: variant?.id ?? null,
+                name: variant
+                  ? `${product.name} (${variantDetails || variant.variant_sku || variant.barcode || variant.id.slice(0, 8)})`
+                  : product.name,
+                sku: variant ? variant.variant_sku || variant.barcode || product.sku : product.sku,
+                price: variant ? variant.selling_price : product.discount_price || product.selling_price,
                 quantity: 1,
-                stock: product.stock,
-                image_url: product.image_url,
+                stock,
+                image_url: variant?.image_url || product.image_url,
                 discount_type: 'fixed',
                 discount_value: 0,
               },
@@ -152,24 +175,24 @@ export const usePOSStore = create<POSState>()(
           pendingSaleAttempt: null,
         }),
 
-      removeFromCart: (productId) =>
+      removeFromCart: (cartItemId) =>
         set((state) => ({
-          cart: state.cart.filter((item) => item.product_id !== productId),
+          cart: state.cart.filter((item) => getCartItemId(item) !== cartItemId),
         })),
 
-      updateQuantity: (productId, quantity) =>
+      updateQuantity: (cartItemId, quantity) =>
         set((state) => ({
           cart: state.cart.map((item) =>
-            item.product_id === productId
+            getCartItemId(item) === cartItemId
               ? { ...item, quantity: clampCartQuantity(quantity, item.stock) }
               : item
           ),
         })),
 
-      updateItemDiscount: (productId, discountType, discountValue) =>
+      updateItemDiscount: (cartItemId, discountType, discountValue) =>
         set((state) => ({
           cart: state.cart.map((item) =>
-            item.product_id === productId
+            getCartItemId(item) === cartItemId
               ? { ...item, discount_type: discountType, discount_value: Math.max(0, discountValue) }
               : item
           ),

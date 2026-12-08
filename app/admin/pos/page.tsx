@@ -53,17 +53,17 @@ import {
   DialogTitle,
   DialogFooter,
 } from '@/components/ui/dialog';
-import { usePOSStore, calcLineDiscount, calcLineTotal, type HeldSaleSnapshot } from '@/store/pos-store';
+import { usePOSStore, calcLineDiscount, calcLineTotal, getCartItemId, isValidDueSaleCustomer, type HeldSaleSnapshot } from '@/store/pos-store';
 import { supabase } from '@/lib/supabase';
 import { isValidProductName } from '@/lib/product-name';
-import type { CartItem, Product, Category, Customer, Settings } from '@/types';
+import type { CartItem, Product, ProductVariant, Category, Customer, Settings } from '@/types';
 import { ThermalReceipt } from '@/components/thermal-receipt';
 import { fetchEligibleOffers, calculateOfferDiscount, formatOfferLabel, checkMinimumPurchase, type EligibleOffer } from '@/lib/discount';
 import { toast } from 'sonner';
 import { useTranslation } from '@/hooks/use-translation';
 import { useConfirmation } from '@/hooks/use-confirmation';
 import { POSCameraScanner } from '@/components/pos-camera-scanner';
-import { findPOSProductByBarcode } from '@/lib/pos-barcode';
+import { findPOSProductByBarcode, findPOSProductVariantByBarcode } from '@/lib/pos-barcode';
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -82,6 +82,7 @@ function isHeldCartItem(value: unknown): value is CartItem {
     && typeof value.stock === 'number'
     && Number.isFinite(value.stock)
     && value.stock >= 0
+    && (value.variant_id === undefined || value.variant_id === null || typeof value.variant_id === 'string')
     && (value.discount_type === undefined || value.discount_type === 'percentage' || value.discount_type === 'fixed')
     && (value.discount_value === undefined
       || (typeof value.discount_value === 'number' && Number.isFinite(value.discount_value) && value.discount_value >= 0));
@@ -91,10 +92,11 @@ function parseHeldSaleSnapshot(orderData: unknown, invalidMessage: string): Held
   if (!isRecord(orderData) || !Array.isArray(orderData.cart) || orderData.cart.length === 0 || !orderData.cart.every(isHeldCartItem)) {
     throw new Error(invalidMessage);
   }
-  const productIds = new Set<string>();
+  const cartItemIds = new Set<string>();
   for (const item of orderData.cart) {
-    if (productIds.has(item.product_id)) throw new Error(invalidMessage);
-    productIds.add(item.product_id);
+    const cartItemId = getCartItemId(item);
+    if (cartItemIds.has(cartItemId)) throw new Error(invalidMessage);
+    cartItemIds.add(cartItemId);
   }
 
   const customer = orderData.customer;
@@ -130,7 +132,7 @@ async function loadProducts(): Promise<{
   error: Error | null;
 }> {
   const { data, error } = await supabase.from('products')
-    .select('*, brands(name), categories(name)')
+    .select('*, brands(name), categories(name), product_variants(*)')
     .eq('status', 'active')
     .eq('is_deleted', false)
     .order('name')
@@ -153,6 +155,7 @@ export default function POSPage() {
   const [lastInvoice, setLastInvoice] = useState<any>(null);
   const [barcodeInput, setBarcodeInput] = useState('');
   const [cameraScannerOpen, setCameraScannerOpen] = useState(false);
+  const [variantProduct, setVariantProduct] = useState<Product | null>(null);
   const [heldOrders, setHeldOrders] = useState<any[]>([]);
   const [heldOrdersOpen, setHeldOrdersOpen] = useState(false);
   const [addCustomerOpen, setAddCustomerOpen] = useState(false);
@@ -168,6 +171,7 @@ export default function POSPage() {
   const [printPortalReady, setPrintPortalReady] = useState(false);
   const searchRef = useRef<HTMLInputElement>(null);
   const isSubmittingRef = useRef(false);
+  const variantAdditionLockedRef = useRef(false);
   const keyboardActionsRef = useRef({
     handleCheckout: () => {},
     handleHoldOrder: () => {},
@@ -176,6 +180,10 @@ export default function POSPage() {
   useEffect(() => {
     setPrintPortalReady(true);
   }, []);
+
+  useEffect(() => {
+    if (!variantProduct) variantAdditionLockedRef.current = false;
+  }, [variantProduct]);
 
   const {
     cart,
@@ -275,15 +283,17 @@ export default function POSPage() {
       const selectedCustomerId = usePOSStore.getState().selectedCustomerId;
       setCustomer(refreshedCustomers.find((customer) => customer.id === selectedCustomerId) || null);
     };
+    const scheduleRefreshProducts = () => {
+      if (refreshTimeout !== null) window.clearTimeout(refreshTimeout);
+      refreshTimeout = window.setTimeout(() => {
+        refreshTimeout = null;
+        if (document.visibilityState === 'visible') void refreshProducts();
+      }, 250);
+    };
     const channel = supabase
       .channel('pos-product-stock')
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'products' }, () => {
-        if (refreshTimeout !== null) window.clearTimeout(refreshTimeout);
-        refreshTimeout = window.setTimeout(() => {
-          refreshTimeout = null;
-          if (document.visibilityState === 'visible') void refreshProducts();
-        }, 250);
-      })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'products' }, scheduleRefreshProducts)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'product_variants' }, scheduleRefreshProducts)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'customers' }, () => {
         if (document.visibilityState === 'visible') void refreshCustomers();
       })
@@ -304,7 +314,7 @@ export default function POSPage() {
     const unavailableCartItems = cart.filter((item) => !availableProductIds.has(item.product_id));
     if (unavailableCartItems.length === 0) return;
 
-    unavailableCartItems.forEach((item) => removeFromCart(item.product_id));
+    unavailableCartItems.forEach((item) => removeFromCart(getCartItemId(item)));
     toast.error(t('pos.unavailableCartProductsRemoved'));
   }, [cart, products, productsLoaded, removeFromCart, t]);
 
@@ -378,6 +388,7 @@ export default function POSPage() {
   const offerTax = Math.round(Math.max(0, afterDiscount) * (taxRate / 100) * 100) / 100;
   const grandTotal = Math.round((afterDiscount + offerTax) * 100) / 100;
   const previousDue = selectedCustomer ? Math.max(0, Number(selectedCustomer.total_due || 0)) : 0;
+  const dueCustomerValid = isValidDueSaleCustomer(paymentMethod, selectedCustomer);
 
   const customerSearchDigits = customerSearch.replace(/\D/g, '');
   const filteredCustomers = customers.filter((customer) => {
@@ -395,7 +406,11 @@ export default function POSPage() {
       !searchQuery ||
       p.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
       p.barcode?.includes(searchQuery) ||
-      p.sku?.toLowerCase().includes(searchQuery.toLowerCase());
+      p.sku?.toLowerCase().includes(searchQuery.toLowerCase()) ||
+      p.product_variants?.some((variant) =>
+        variant.barcode?.toLowerCase().includes(searchQuery.toLowerCase())
+        || variant.variant_sku?.toLowerCase().includes(searchQuery.toLowerCase())
+      );
     const categoryMatches = selectedCategory === 'all'
       || p.category_id === selectedCategory
       || (categories.find((category) => category.id === selectedCategory)?.parent_id === null
@@ -404,22 +419,19 @@ export default function POSPage() {
     return matchesSearch && categoryMatches && matchesBrand;
   });
 
-  const processBarcode = useCallback((value: string) => {
-    const barcode = value.trim();
-    if (!barcode) return;
-    setBarcodeInput('');
-    setSearchQuery(barcode);
-
-    const product = findPOSProductByBarcode(
-      products.filter((item) => isValidProductName(item.name)),
-      barcode
-    );
-    if (!product) {
-      toast.error(t('pos.barcodeNotFound'));
+  const handleProductClick = useCallback((product: Product) => {
+    const variants = (product.product_variants || []).filter((variant) => variant.status === 'active');
+    if (variants.length > 0) {
+      setVariantProduct(product);
+      return;
+    }
+    if (product.product_type === 'variant') {
+      toast.error(t('pos.noAvailableVariants', { name: product.name }));
       return;
     }
 
-    const cartItem = cart.find((item) => item.product_id === product.id);
+    const cartItemId = getCartItemId({ product_id: product.id });
+    const cartItem = cart.find((item) => getCartItemId(item) === cartItemId);
     if (product.stock <= 0 || (cartItem && cartItem.quantity >= product.stock)) {
       toast.error(t('pos.productOutOfStock', { name: product.name }));
       return;
@@ -427,7 +439,59 @@ export default function POSPage() {
 
     addToCart(product);
     toast.success(t('pos.productAdded', { name: product.name }));
-  }, [addToCart, cart, products, setSearchQuery, t]);
+  }, [addToCart, cart, t]);
+
+  const handleVariantSelect = useCallback((variant: ProductVariant) => {
+    if (!variantProduct || variantAdditionLockedRef.current) return;
+    variantAdditionLockedRef.current = true;
+
+    const cartItemId = getCartItemId({ product_id: variantProduct.id, variant_id: variant.id });
+    const cartItem = cart.find((item) => getCartItemId(item) === cartItemId);
+    if (variant.stock_quantity <= 0 || (cartItem && cartItem.quantity >= variant.stock_quantity)) {
+      toast.error(t('pos.productOutOfStock', { name: variantProduct.name }));
+      variantAdditionLockedRef.current = false;
+      return;
+    }
+
+    addToCart(variantProduct, variant);
+    toast.success(t('pos.productAdded', {
+      name: `${variantProduct.name} (${variant.variant_sku || variant.barcode || variant.id.slice(0, 8)})`,
+    }));
+    setVariantProduct(null);
+  }, [addToCart, cart, t, variantProduct]);
+
+  const processBarcode = useCallback((value: string) => {
+    const barcode = value.trim();
+    if (!barcode) return;
+    setBarcodeInput('');
+    setSearchQuery(barcode);
+
+    const sellableProducts = products.filter((item) => isValidProductName(item.name));
+    const variantMatch = findPOSProductVariantByBarcode(sellableProducts, barcode);
+    if (variantMatch) {
+      const { product, variant } = variantMatch;
+      const cartItemId = getCartItemId({ product_id: product.id, variant_id: variant.id });
+      const cartItem = cart.find((item) => getCartItemId(item) === cartItemId);
+      if (variant.stock_quantity <= 0 || (cartItem && cartItem.quantity >= variant.stock_quantity)) {
+        toast.error(t('pos.productOutOfStock', { name: product.name }));
+        return;
+      }
+
+      addToCart(product, variant);
+      toast.success(t('pos.productAdded', {
+        name: `${product.name} (${variant.variant_sku || variant.barcode || variant.id.slice(0, 8)})`,
+      }));
+      return;
+    }
+
+    const product = findPOSProductByBarcode(sellableProducts, barcode);
+    if (!product) {
+      toast.error(t('pos.barcodeNotFound'));
+      return;
+    }
+
+    handleProductClick(product);
+  }, [addToCart, cart, handleProductClick, products, setSearchQuery, t]);
 
   const handleBarcodeScan = useCallback((e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key === 'Enter') processBarcode(barcodeInput);
@@ -494,7 +558,10 @@ export default function POSPage() {
           ...snapshot,
           cart: snapshot.cart.map((item) => ({
             ...item,
-            stock: products.find((product) => product.id === item.product_id)?.stock || 0,
+            stock: item.variant_id
+              ? products.find((product) => product.id === item.product_id)
+                ?.product_variants?.find((variant) => variant.id === item.variant_id)?.stock_quantity ?? 0
+              : products.find((product) => product.id === item.product_id)?.stock ?? 0,
           })),
         });
         setHeldOrders((current) => current.filter((held) => held.id !== order.id));
@@ -536,12 +603,17 @@ export default function POSPage() {
       toast.error(t('settings.notConfigured'));
       return;
     }
+    if (!dueCustomerValid) {
+      toast.error(t('pos.dueCustomerRequired'));
+      return;
+    }
     isSubmittingRef.current = true;
     setIsSubmitting(true);
 
     const saleRequest = {
       p_cart: cart.map((item) => ({
         product_id: item.product_id,
+        variant_id: item.variant_id ?? null,
         quantity: item.quantity,
         discount_type: item.discount_type || 'percentage',
         discount_value: item.discount_value || 0,
@@ -726,26 +798,35 @@ export default function POSPage() {
             </div>
           ) : (
             <div className="grid grid-cols-2 gap-2 pr-1 2xl:grid-cols-3 2xl:gap-3 2xl:pr-2">
-              {filteredProducts.map((product, i) => (
-                <motion.div key={product.id} initial={{ opacity: 0, scale: 0.95 }} animate={{ opacity: 1, scale: 1 }} transition={{ duration: 0.2, delay: i * 0.02 }}>
-                  <Card className="group h-full cursor-pointer overflow-hidden rounded-xl border-border/70 transition-colors hover:border-primary/50 hover:bg-muted/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" onClick={() => { if (product.stock <= 0) { toast.error(t('pos.productOutOfStock', { name: product.name })); return; } addToCart(product); }}>
-                    <div className="relative flex aspect-[3/2] items-center justify-center overflow-hidden bg-gradient-to-br from-amber-50 to-orange-100 dark:from-amber-950/30 dark:to-orange-900/20">
-                      {product.image_url ? <NextImage src={product.image_url} alt={product.name} fill sizes="(max-width: 1280px) 50vw, 33vw" className="object-cover transition-transform duration-300 group-hover:scale-105" /> : <span className="text-4xl">{getProductEmoji(product.name)}</span>}
-                      {product.stock <= 0 && <Badge className="absolute right-2 top-2 bg-rose-500">{t('inventory.outOfStock')}</Badge>}
-                      {product.stock > 0 && product.stock < 10 && <Badge className="absolute right-2 top-2 bg-amber-500">{t('inventory.lowStock')}</Badge>}
-                      {product.discount_price && <Badge className="absolute left-2 top-2 bg-rose-500">{t('pos.sale')}</Badge>}
-                    </div>
-                    <div className="flex min-h-[76px] flex-col p-2">
-                      <p className="truncate text-[10px] leading-3 text-muted-foreground sm:text-xs sm:leading-4">{product.brands?.name || ' '}</p>
-                      <h3 className="mt-0.5 min-h-8 line-clamp-2 text-xs font-semibold leading-4 sm:text-sm">{product.name}</h3>
-                      <div className="mt-auto flex min-w-0 items-center justify-between gap-1 pt-1.5">
-                        <span className="truncate text-xs font-bold text-amber-600 dark:text-amber-400 sm:text-sm">{currencySymbol}{product.discount_price || product.selling_price}</span>
-                        <span className="shrink-0 text-[10px] text-muted-foreground sm:text-xs">{product.stock} {product.unit}</span>
+              {filteredProducts.map((product, i) => {
+                const variants = (product.product_variants || []).filter((variant) => variant.status === 'active');
+                const availableStock = variants.length > 0
+                  ? variants.reduce((total, variant) => total + variant.stock_quantity, 0)
+                  : product.stock;
+                const productPrice = variants.length > 0
+                  ? Math.min(...variants.map((variant) => variant.selling_price))
+                  : product.discount_price || product.selling_price;
+                return (
+                  <motion.div key={product.id} initial={{ opacity: 0, scale: 0.95 }} animate={{ opacity: 1, scale: 1 }} transition={{ duration: 0.2, delay: i * 0.02 }}>
+                    <Card role="button" tabIndex={0} aria-label={`${product.name}, ${t('pos.selectProduct')}`} className="group h-full cursor-pointer overflow-hidden rounded-xl border-border/70 transition-colors hover:border-primary/50 hover:bg-muted/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" onClick={() => handleProductClick(product)} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); handleProductClick(product); } }}>
+                      <div className="relative flex aspect-[3/2] items-center justify-center overflow-hidden bg-gradient-to-br from-amber-50 to-orange-100 dark:from-amber-950/30 dark:to-orange-900/20">
+                        {product.image_url ? <NextImage src={product.image_url} alt={product.name} fill sizes="(max-width: 1280px) 50vw, 33vw" className="object-cover transition-transform duration-300 group-hover:scale-105" /> : <span className="text-4xl">{getProductEmoji(product.name)}</span>}
+                        {availableStock <= 0 && <Badge className="absolute right-2 top-2 bg-rose-500">{t('inventory.outOfStock')}</Badge>}
+                        {availableStock > 0 && availableStock < 10 && <Badge className="absolute right-2 top-2 bg-amber-500">{t('inventory.lowStock')}</Badge>}
+                        {product.discount_price && variants.length === 0 && <Badge className="absolute left-2 top-2 bg-rose-500">{t('pos.sale')}</Badge>}
                       </div>
-                    </div>
-                  </Card>
-                </motion.div>
-              ))}
+                      <div className="flex min-h-[76px] flex-col p-2">
+                        <p className="truncate text-[10px] leading-3 text-muted-foreground sm:text-xs sm:leading-4">{product.brands?.name || ' '}</p>
+                        <h3 className="mt-0.5 min-h-8 line-clamp-2 text-xs font-semibold leading-4 sm:text-sm">{product.name}</h3>
+                        <div className="mt-auto flex min-w-0 items-center justify-between gap-1 pt-1.5">
+                          <span className="truncate text-xs font-bold text-amber-600 dark:text-amber-400 sm:text-sm">{currencySymbol}{productPrice}</span>
+                          <span className="shrink-0 text-[10px] text-muted-foreground sm:text-xs">{availableStock} {product.unit}</span>
+                        </div>
+                      </div>
+                    </Card>
+                  </motion.div>
+                );
+              })}
             </div>
           )}
           {filteredProducts.length === 0 && !loading && (
@@ -899,21 +980,22 @@ export default function POSPage() {
             ) : (
               <AnimatePresence>
                 {cart.map((item) => {
+                  const cartItemId = getCartItemId(item);
                   const lineDiscount = calcLineDiscount(item);
                   const lineTotal = calcLineTotal(item);
                   return (
-                  <motion.div key={item.product_id} initial={{ opacity: 0, x: 20 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -20 }} transition={{ duration: 0.2 }} className="space-y-1 rounded-xl border border-border/70 p-1.5">
+                  <motion.div key={cartItemId} initial={{ opacity: 0, x: 20 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -20 }} transition={{ duration: 0.2 }} className="space-y-1 rounded-xl border border-border/70 p-1.5">
                     <div className="flex min-w-0 items-center gap-2">
                       <div className="flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-amber-100 text-lg dark:bg-amber-900/30">
                         {item.image_url ? <NextImage src={item.image_url} alt={item.name} width={32} height={32} className="w-full h-full object-cover" /> : <span>{getProductEmoji(item.name)}</span>}
                       </div>
                       <div className="flex-1 min-w-0">
                         <p className="truncate text-sm font-medium leading-4">{item.name}</p>
-                        <p className="mt-0.5 truncate text-xs leading-4 text-muted-foreground">{currencySymbol}{item.price.toFixed(2)} {t('pos.each')}</p>
+                        <p className="mt-0.5 truncate text-xs leading-4 text-muted-foreground">{item.sku ? `${item.sku} · ` : ''}{currencySymbol}{item.price.toFixed(2)} {t('pos.each')}</p>
                       </div>
                       <div className="min-w-0 shrink-0 text-right">
                         <p className="whitespace-nowrap text-xs font-bold sm:text-sm">{currencySymbol}{lineTotal.toFixed(2)}</p>
-                        <button onClick={() => removeFromCart(item.product_id)} className="text-[10px] text-rose-600 hover:text-rose-700 sm:text-xs">{t('common.remove')}</button>
+                        <button onClick={() => removeFromCart(cartItemId)} className="text-[10px] text-rose-600 hover:text-rose-700 sm:text-xs">{t('common.remove')}</button>
                       </div>
                     </div>
                     {/* Per-item discount control */}
@@ -923,7 +1005,7 @@ export default function POSPage() {
                           size="icon"
                           variant="outline"
                           className="h-7 w-7"
-                          onClick={() => updateQuantity(item.product_id, item.quantity - 1)}
+                          onClick={() => updateQuantity(cartItemId, item.quantity - 1)}
                           disabled={item.quantity <= 1}
                           aria-label={`Decrease ${item.name} quantity`}
                         >
@@ -937,10 +1019,10 @@ export default function POSPage() {
                           value={item.quantity}
                           onChange={(e) => {
                             if (e.target.value === '') return;
-                            updateQuantity(item.product_id, Number(e.target.value));
+                            updateQuantity(cartItemId, Number(e.target.value));
                           }}
                           onBlur={(e) => {
-                            updateQuantity(item.product_id, Number(e.target.value));
+                            updateQuantity(cartItemId, Number(e.target.value));
                           }}
                           className="h-7 w-12 px-1 text-center text-sm font-medium"
                           aria-label={`${item.name} quantity`}
@@ -949,7 +1031,7 @@ export default function POSPage() {
                           size="icon"
                           variant="outline"
                           className="h-7 w-7"
-                          onClick={() => updateQuantity(item.product_id, item.quantity + 1)}
+                          onClick={() => updateQuantity(cartItemId, item.quantity + 1)}
                           disabled={item.quantity >= item.stock}
                           aria-label={`Increase ${item.name} quantity`}
                         >
@@ -958,11 +1040,11 @@ export default function POSPage() {
                       </div>
                       <div className="flex min-w-0 items-center gap-1">
                         <button
-                          onClick={() => updateItemDiscount(item.product_id, 'percentage', item.discount_value || 0)}
+                          onClick={() => updateItemDiscount(cartItemId, 'percentage', item.discount_value || 0)}
                           className={`h-7 w-7 rounded-md border text-[10px] font-medium sm:text-xs ${item.discount_type !== 'fixed' ? 'border-primary bg-primary/10 text-primary' : 'border-border text-muted-foreground hover:bg-muted'}`}
                         >%</button>
                         <button
-                          onClick={() => updateItemDiscount(item.product_id, 'fixed', item.discount_value || 0)}
+                          onClick={() => updateItemDiscount(cartItemId, 'fixed', item.discount_value || 0)}
                           className={`h-7 w-7 rounded-md border text-[10px] font-medium sm:text-xs ${item.discount_type === 'fixed' ? 'border-primary bg-primary/10 text-primary' : 'border-border text-muted-foreground hover:bg-muted'}`}
                         >{currencySymbol}</button>
                         <Input
@@ -972,7 +1054,7 @@ export default function POSPage() {
                             const val = Number(e.target.value) || 0;
                             if (item.discount_type === 'percentage' && val > 100) { toast.error(t('pos.discountPercentLimit')); return; }
                             if (item.discount_type === 'fixed' && val * item.quantity > item.price * item.quantity) { toast.error(t('pos.discountAmountLimit')); return; }
-                            updateItemDiscount(item.product_id, item.discount_type || 'percentage', val);
+                            updateItemDiscount(cartItemId, item.discount_type || 'percentage', val);
                           }}
                           placeholder="0"
                           className="h-7 w-12 px-1 text-xs sm:w-16 sm:px-3"
@@ -1058,6 +1140,74 @@ export default function POSPage() {
           </Button>
         </div>
       </Card>
+
+      <Dialog
+        open={variantProduct !== null}
+        onOpenChange={(open) => {
+          if (!open) setVariantProduct(null);
+        }}
+      >
+        <DialogContent className="max-h-[85dvh] max-w-xl overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle>
+              {t('pos.selectVariant', { name: variantProduct?.name || '' })}
+            </DialogTitle>
+          </DialogHeader>
+          <div className="grid gap-2 sm:grid-cols-2">
+            {variantProduct && (variantProduct.product_variants || [])
+              .filter((variant) => variant.status === 'active')
+              .map((variant) => {
+                const cartItemId = getCartItemId({
+                  product_id: variantProduct.id,
+                  variant_id: variant.id,
+                });
+                const selectedCartItem = cart.find((item) => getCartItemId(item) === cartItemId);
+                const stockUnavailable = variant.stock_quantity <= (selectedCartItem?.quantity || 0);
+                const attributes = [
+                  variant.size && `${t('pos.variantSize')}: ${variant.size}`,
+                  variant.color && `${t('pos.variantColor')}: ${variant.color}`,
+                  variant.material && `${t('pos.variantMaterial')}: ${variant.material}`,
+                  variant.weight && `${t('pos.variantWeight')}: ${variant.weight}`,
+                  variant.design && `${t('pos.variantDesign')}: ${variant.design}`,
+                ].filter(Boolean);
+                const variantName = attributes.join(' · ')
+                  || variant.variant_sku
+                  || variant.barcode
+                  || `${t('pos.variant')} ${variant.id.slice(0, 8)}`;
+
+                return (
+                  <button
+                    key={variant.id}
+                    type="button"
+                    disabled={stockUnavailable || variantAdditionLockedRef.current}
+                    onClick={() => handleVariantSelect(variant)}
+                    className="flex min-h-24 flex-col justify-between rounded-lg border border-border p-3 text-left transition-colors hover:border-primary hover:bg-primary/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    <span className="font-medium">{variantName}</span>
+                    <span className="mt-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-sm">
+                      <span className="font-semibold text-amber-600 dark:text-amber-400">
+                        {currencySymbol}{variant.selling_price.toFixed(2)}
+                      </span>
+                      <span className="text-muted-foreground">
+                        {t('pos.variantStock', { count: String(variant.stock_quantity) })}
+                      </span>
+                    </span>
+                    {(variant.variant_sku || variant.barcode) && (
+                      <span className="mt-1 truncate text-xs text-muted-foreground">
+                        {variant.variant_sku ? `${t('pos.variantSku')}: ${variant.variant_sku}` : `${t('pos.variantBarcode')}: ${variant.barcode}`}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setVariantProduct(null)}>
+              {t('common.cancel')}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       {/* Checkout dialog */}
       <Dialog
@@ -1145,6 +1295,11 @@ export default function POSPage() {
               {paymentMethod === 'due' && (
                 <p className="text-sm text-amber-600">{t('pos.dueAmount')}: {currencySymbol}{Math.max(0, grandTotal - paidAmount).toFixed(2)}</p>
               )}
+              {paymentMethod === 'due' && !dueCustomerValid && (
+                <p className="rounded-md border border-rose-200 bg-rose-50 p-2 text-sm text-rose-700 dark:border-rose-900/50 dark:bg-rose-950/30 dark:text-rose-400">
+                  {t('pos.dueCustomerRequired')}
+                </p>
+              )}
               {paymentMethod === 'cash' && paidAmount > 0 && (
                 <p className="text-sm text-emerald-600">{t('pos.change')}: {currencySymbol}{Math.max(0, paidAmount - grandTotal).toFixed(2)}</p>
               )}
@@ -1156,7 +1311,7 @@ export default function POSPage() {
                   const ld = calcLineDiscount(item);
                   const lt = calcLineTotal(item);
                   return (
-                  <div key={item.product_id} className="py-1">
+                  <div key={getCartItemId(item)} className="py-1">
                     <div className="flex justify-between text-sm">
                       <span className="text-muted-foreground">{item.quantity}x {item.name}</span>
                       <span>{currencySymbol}{lt.toFixed(2)}</span>
@@ -1178,7 +1333,7 @@ export default function POSPage() {
             <Button
               className="bg-gradient-to-r from-slate-800 to-black hover:from-slate-700 hover:to-slate-900"
               onClick={handleCheckout}
-              disabled={isSubmitting}
+              disabled={isSubmitting || !dueCustomerValid}
             >
               {isSubmitting
                 ? <Loader2 className="mr-2 h-4 w-4 animate-spin" />
