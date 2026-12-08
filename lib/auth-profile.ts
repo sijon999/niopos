@@ -6,7 +6,7 @@ export type AuthProfile = {
   email: string;
   full_name: string | null;
   phone: string | null;
-  role: 'super_admin' | 'admin' | 'store_owner' | 'manager' | 'cashier';
+  role: 'super_admin' | 'admin' | 'store_owner' | 'manager' | 'cashier' | 'staff';
   status: 'pending' | 'approved' | 'rejected' | 'suspended';
   created_at: string;
 };

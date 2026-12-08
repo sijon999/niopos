@@ -1,5 +1,14 @@
 # Store-Owned Units Plan
 
+> **Superseded snapshot (2026-12-06):** This document's schema and row-count
+> claims, including "zero stores" and the absence of `units.store_id` and
+> `products.store_id`, are stale. The live target has 20 stores and both
+> ownership columns. Do not execute the draft SQL or use this snapshot to
+> assign ownership. The current record-level evidence and unresolved
+> decisions are in [UNIT_PRODUCT_OWNERSHIP_MAPPING.md](UNIT_PRODUCT_OWNERSHIP_MAPPING.md)
+> and [OWNERSHIP_DECISION_REQUIRED.md](OWNERSHIP_DECISION_REQUIRED.md). No
+> ownership mapping or database write is approved by those reports.
+
 Status: planning only. The business decision is approved: each unit belongs to one store, and identical names/codes may exist in different stores. This plan does not alter application code or the remote database. Proposed DDL is in [drafts/store_owned_units.sql](drafts/store_owned_units.sql), outside `supabase/migrations`; its DDL is block-commented.
 
 ## Verified Current Schema
