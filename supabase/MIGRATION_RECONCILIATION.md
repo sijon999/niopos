@@ -153,6 +153,81 @@ also not approved for execution:
 | `20261201151000` | Adds branch-aware RPC wrappers; no independent backfill identified. | Depends on the branch schema and `set_current_transaction_branch(uuid)`, which is absent. | **BLOCKED** until branch schema, RPC dependencies, caller compatibility, and staging behavior are verified. |
 | `20261202165700` | Replaces dashboard inventory-summary behavior with a wrapper; no row DML identified. | `get_dashboard_inventory_summary()` is absent while `get_dashboard_inventory_totals()` exists. Exact live definitions, grants, and caller expectations are unverified. | **REQUIRES REVIEW**; compare function/ACL signatures and dashboard result shape in staging first. |
 
+## Continuation checks and execution decision (2026-12-08)
+
+Fresh SQL Editor checks were run against the Dashboard project URL for
+`jlujbzfyobfskfepjkdt`. The session was `postgres` with
+`transaction_read_only=off`; every query issued in this continuation was a
+`SELECT`. The Supabase MCP route still requires authentication, and the local
+Supabase CLI, `psql`, Docker, and Podman are unavailable. There is no isolated
+database here for branch migration rehearsal.
+
+The migration-ledger query returned 72 remote versions. Comparing that result
+with the 116 local files confirms all 44 versions listed above are absent
+from the ledger. The existing per-version timeline is the source disposition
+matrix: 17 are **BLOCKED**, 8 **SUPERSEDED**, 11 **REQUIRES REVIEW**, and 8
+have mixed/unknown live-effect status. These are not assertions that a
+version's SQL did or did not partially affect production. No missing version
+can currently be called verified-already-applied or required; none is safe to
+apply or mark applied from the available fingerprints.
+
+The live branch schema remains absent: `branches`, `branch_inventory`,
+`store_branches`, `set_current_transaction_branch(uuid)`, and the checked
+branch-specific stock-adjustment RPC are missing. No `branch_id` column was
+found on the checked `sales`, `purchases`, `stock_adjustments`, or
+`stock_reconciliations` tables.
+
+Read-only ownership counts for the branch migration's affected rows:
+
+| Table | Rows | `store_id IS NULL` |
+|---|---:|---:|
+| `products` | 3,616 | 28 |
+| `purchases` | 473 | 2 |
+| `purchase_items` | 490 | 5 |
+| `sales` | 2,825 | 15 |
+| `sale_items` | 5,306 | 21 |
+| `stock_movements` | 9,468 | 39 |
+| `stock_reconciliations` | 642 | 2 |
+
+The current raw product count implies 3,588 store-owned products, while an
+earlier audit recorded 3,555. The difference is unreconciled; do not use
+either count as the branch-inventory expected row count until the snapshot
+and query filters are reconciled.
+
+Other checked branch-backfill tables had no unowned rows. The branch migration
+seeds inventory only for products with a `store_id`, so its initial stock
+copy would omit the 28 unowned products. It backfills transaction `branch_id`
+only where a matching store/default branch exists, then installs
+`assign_transaction_branch_id()` triggers. Those triggers reject writes on
+rows without a `store_id`; the unowned historical rows must remain untouched
+and their future update behavior needs an explicit compatibility decision.
+The SQL is wrapped in `BEGIN`/`COMMIT`, but only an isolated run can verify
+executor rollback behavior; a successful-commit rollback plan has not been
+tested. Do not execute it.
+
+For `products`, `categories`, `customers`, and `sales`, RLS is enabled and
+forced, `anon` has no table privileges, and `authenticated` has table CRUD
+privileges. Those tables still have 16 permissive unconditional anon policies
+(four commands per table, with roles `{anon,authenticated}`); no grant was
+added. Across public tables/views, the catalog reports 60 unconditional anon
+policies but no objects with anon table grants and no anon-granted public
+object with RLS disabled. Separately, `storage.objects` has RLS enabled,
+anon table SELECT/INSERT/UPDATE/DELETE grants, and an anon SELECT policy
+restricted to the `product-images` bucket; no anon write policy was returned.
+No public `SECURITY DEFINER` function was executable by `anon` in the
+catalog check. These findings do not replace a full policy, storage, and
+function-body review; do not grant anon access or change policies from this
+snapshot.
+
+The live `/admin/stock-reconciliation` page rendered UI content, but a reload
+captured zero browser XHR/fetch calls (including requests to the configured
+Supabase project). Local source does issue queries to `branches`,
+`branch_inventory`, `stock_adjustments`, and
+`perform_stock_adjustment_for_branch`. Therefore the deployed page/runtime
+has not been verified against this repository or the checked database.
+Authenticated CRUD and cross-store behavior remain untested; no production
+write or test transaction was performed.
+
 ## Conditional execution order (not approved to run)
 
 There is no safe `db push` sequence while the 40 earlier gaps remain
