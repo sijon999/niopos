@@ -183,21 +183,27 @@ export default function DiscountOffersPage() {
       if (error) throw error;
     }
 
-    setDialogOpen(false);
-    setEditing(null);
-    setForm(emptyForm);
-    setAssignedCustomerIds([]);
-    loadOffers();
+    await loadOffers();
   };
 
   const handleSave = async () => {
     if (!form.name || !form.discount_value) { toast.error('Name and discount value are required'); return; }
     if (form.end_date < form.start_date) { toast.error('End date cannot be before start date'); return; }
     if (editing) {
-      await confirmUpdate({ action: persistOffer, successMessage: 'Offer updated' });
+      const confirmed = await confirmUpdate({ action: persistOffer, successMessage: 'Offer updated' });
+      if (confirmed) {
+        setDialogOpen(false);
+        setEditing(null);
+        setForm(emptyForm);
+        setAssignedCustomerIds([]);
+      }
       return;
     }
     await persistOffer();
+    setDialogOpen(false);
+    setEditing(null);
+    setForm(emptyForm);
+    setAssignedCustomerIds([]);
   };
 
   const handleDelete = async (id: string) => {

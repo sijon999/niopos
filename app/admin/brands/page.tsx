@@ -100,20 +100,20 @@ export default function BrandsPage() {
 
     if (editing) {
       const brandId = editing.id;
-      await confirmUpdate({
+      const confirmed = await confirmUpdate({
         successMessage: t('brands.updateSuccess'),
         action: async () => {
           setSaving(true);
           try {
             const { error } = await supabase.from('brands').update({ name, description, status, logo_url: logoUrl }).eq('id', brandId);
             if (error) throw error;
-            setDialogOpen(false);
             await loadData();
           } finally {
             setSaving(false);
           }
         },
       });
+      if (confirmed) setDialogOpen(false);
       return;
     }
 

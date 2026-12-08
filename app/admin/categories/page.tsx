@@ -94,7 +94,7 @@ export default function CategoriesPage() {
 
     if (editing) {
       const categoryId = editing.id;
-      await confirmUpdate({
+      const confirmed = await confirmUpdate({
         successMessage: t('categories.updateSuccess'),
         action: async () => {
           setSaving(true);
@@ -106,13 +106,13 @@ export default function CategoriesPage() {
               status,
             }).eq('id', categoryId);
             if (error) throw error;
-            setDialogOpen(false);
             await loadData();
           } finally {
             setSaving(false);
           }
         },
       });
+      if (confirmed) setDialogOpen(false);
       return;
     }
 

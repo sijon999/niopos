@@ -58,7 +58,17 @@ export function useConfirmation() {
   const [request, setRequest] = useState<ConfirmationRequest | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const resolveRequest = useRef<((confirmed: boolean) => void) | null>(null);
+  const pendingResolution = useRef<boolean | null>(null);
   const isLoadingRef = useRef(false);
+
+  const resolveAfterClose = useCallback(() => {
+    if (pendingResolution.current === null) return;
+    const confirmed = pendingResolution.current;
+    pendingResolution.current = null;
+    const resolve = resolveRequest.current;
+    resolveRequest.current = null;
+    resolve?.(confirmed);
+  }, []);
 
   const open = useCallback((nextRequest: ConfirmationRequest): Promise<boolean> => {
     if (resolveRequest.current) return Promise.resolve(false);
@@ -69,10 +79,9 @@ export function useConfirmation() {
   }, []);
 
   const finish = useCallback((confirmed: boolean) => {
-    const resolve = resolveRequest.current;
-    resolveRequest.current = null;
+    if (!resolveRequest.current) return;
+    pendingResolution.current = confirmed;
     setRequest(null);
-    if (resolve) resolve(confirmed);
   }, []);
 
   const confirmUpdate = useCallback((options: ConfirmationOptions) => open({
@@ -123,7 +132,7 @@ export function useConfirmation() {
         if (!openState && !isLoading) finish(false);
       }}
     >
-      <AlertDialogContent className="rounded-2xl">
+      <AlertDialogContent className="rounded-2xl" onCloseAutoFocus={resolveAfterClose}>
         <AlertDialogHeader>
           <div className={`mb-1 flex h-11 w-11 items-center justify-center rounded-full ${
             request?.kind === 'delete'

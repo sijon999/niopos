@@ -73,20 +73,20 @@ export default function UnitsPage() {
 
     if (editing) {
       const unitId = editing.id;
-      await confirmUpdate({
+      const confirmed = await confirmUpdate({
         successMessage: t('units.updateSuccess'),
         action: async () => {
           setSaving(true);
           try {
             const { error } = await supabase.from('units').update({ name, short_name: shortName, description, status }).eq('id', unitId);
             if (error) throw error;
-            setDialogOpen(false);
             await loadData();
           } finally {
             setSaving(false);
           }
         },
       });
+      if (confirmed) setDialogOpen(false);
       return;
     }
 

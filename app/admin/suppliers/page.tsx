@@ -200,18 +200,20 @@ export default function SuppliersPage() {
     if (!form.name) { toast.error(t('suppliers.nameRequired')); return; }
     if (editing) {
       const supplierId = editing.id;
-      await confirmUpdate({
+      const confirmed = await confirmUpdate({
         successMessage: t('suppliers.updateSuccess'),
         action: async () => {
           if (!storeId) throw new Error(t('suppliers.loadFailed'));
           const { error } = await supabase.from('suppliers').update(form).eq('id', supplierId).eq('store_id', storeId);
           if (error) throw error;
-          setDialogOpen(false);
-          setEditing(null);
-          setForm({ ...emptySupplierForm });
           await loadData();
         },
       });
+      if (confirmed) {
+        setDialogOpen(false);
+        setEditing(null);
+        setForm({ ...emptySupplierForm });
+      }
       return;
     } else {
       if (!storeId) {

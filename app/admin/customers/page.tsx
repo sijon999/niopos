@@ -80,7 +80,7 @@ export default function CustomersPage() {
 
     if (editing) {
       const customerIdToUpdate = editing.id;
-      await confirmUpdate({
+      const confirmed = await confirmUpdate({
         successMessage: t('customers.updateSuccess'),
         action: async () => {
           const { error } = await supabase.from('customers').update(form).eq('id', customerIdToUpdate).eq('store_id', storeId);
@@ -91,12 +91,14 @@ export default function CustomersPage() {
             console.error('Could not update customer', error);
             throw new Error('Could not update customer. Please try again.');
           }
-          setDialogOpen(false);
-          setEditing(null);
-          setForm({ name: '', email: '', phone: '', address: '', membership: 'regular' });
           await loadData();
         },
       });
+      if (confirmed) {
+        setDialogOpen(false);
+        setEditing(null);
+        setForm({ name: '', email: '', phone: '', address: '', membership: 'regular' });
+      }
       return;
     } else {
       const { error } = await supabase.from('customers').insert({ ...form, store_id: storeId, status: 'active', reward_points: 0, wallet_balance: 0 });

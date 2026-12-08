@@ -529,7 +529,6 @@ export default function ProductsPage() {
           }
         }
 
-        setDialogOpen(false);
         await refreshData();
       } finally {
         setSaving(false);
@@ -537,10 +536,12 @@ export default function ProductsPage() {
     };
 
     if (editingProduct) {
-      await confirmUpdate({ action: persistProduct, successMessage: t('products.updateSuccess') });
+      const confirmed = await confirmUpdate({ action: persistProduct, successMessage: t('products.updateSuccess') });
+      if (confirmed) setDialogOpen(false);
     } else {
       try {
         await persistProduct();
+        setDialogOpen(false);
         toast.success(t('products.createSuccess'));
       } catch (saveError) {
         toast.error(saveError instanceof Error ? saveError.message : t('common.createFailed'));
