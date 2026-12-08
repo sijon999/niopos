@@ -10,7 +10,7 @@ production branch. Configure:
 
 - Build command: `npm run build:vinext`
 - Deploy command: `npx cf deploy --prebuilt`
-- Preview command: `npx cf previews deploy --prebuilt`
+- Preview command: `npx cf previews deploy`
 
 Set `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_ANON_KEY` as build
 variables in Cloudflare. They are required while building the app. Set
