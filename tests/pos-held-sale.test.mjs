@@ -9,8 +9,16 @@ const localStorage = {
   removeItem: (key) => localStorageValues.delete(key),
 };
 globalThis.window = { localStorage };
-const { calcLineDiscount, calcLineTotal, usePOSStore } = await import('../store/pos-store.ts');
+const { calcLineDiscount, calcLineTotal, clampCartQuantity, usePOSStore } = await import('../store/pos-store.ts');
 const { findPOSProductByBarcode } = await import('../lib/pos-barcode.ts');
+
+test('clamps typed cart quantities to a positive whole number within stock', () => {
+  assert.equal(clampCartQuantity(0, 20), 1);
+  assert.equal(clampCartQuantity(-5, 20), 1);
+  assert.equal(clampCartQuantity(12.8, 20), 12);
+  assert.equal(clampCartQuantity(99, 20), 20);
+  assert.equal(clampCartQuantity(Number.NaN, 20), 1);
+});
 
 test('restores a multi-product held sale without changing quantities, prices, discounts, or totals', () => {
   const cart = [

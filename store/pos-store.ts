@@ -34,6 +34,13 @@ export function calcLineTotal(item: Pick<CartItem, 'price' | 'quantity' | 'disco
   return Math.round((lineSubtotal - calcLineDiscount(item)) * 100) / 100;
 }
 
+export function clampCartQuantity(quantity: number, stock: number): number {
+  if (!Number.isFinite(quantity) || !Number.isFinite(stock)) return 1;
+  const normalizedQuantity = Math.floor(quantity);
+  const normalizedStock = Math.max(1, Math.floor(stock));
+  return Math.max(1, Math.min(normalizedQuantity, normalizedStock));
+}
+
 type POSState = {
   ownerId: string | null;
   cart: CartItem[];
@@ -154,7 +161,7 @@ export const usePOSStore = create<POSState>()(
         set((state) => ({
           cart: state.cart.map((item) =>
             item.product_id === productId
-              ? { ...item, quantity: Math.max(1, Math.min(quantity, item.stock)) }
+              ? { ...item, quantity: clampCartQuantity(quantity, item.stock) }
               : item
           ),
         })),

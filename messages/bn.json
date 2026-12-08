@@ -384,6 +384,8 @@
     "editCategory": "ক্যাটাগরি সম্পাদনা",
     "deleteCategory": "ক্যাটাগরি মুছে ফেলুন",
     "categoryName": "ক্যাটাগরি নাম",
+    "parentCategory": "মেইন ক্যাটাগরি",
+    "mainCategory": "মেইন ক্যাটাগরি",
     "description": "বর্ণনা",
     "status": "স্ট্যাটাস",
     "search": "নাম দিয়ে খুঁজুন...",

@@ -71,3 +71,31 @@ test('stops a camera whose startup resolves after the dialog has closed', async 
   assert.deepEqual(calls, ['stop']);
   assert.equal(video.srcObject, null);
 });
+
+test('falls back to an available camera when the preferred facing mode is not found', async () => {
+  const calls = [];
+  const video = { srcObject: { active: true } };
+  const controls = { stop: () => calls.push('stop') };
+  let attempts = 0;
+  const decode = (constraints, targetVideo, callback) => {
+    attempts += 1;
+    calls.push(constraints);
+    if (attempts === 1) {
+      const error = new Error('Requested device not found');
+      error.name = 'NotFoundError';
+      return Promise.reject(error);
+    }
+    callback({ getText: () => 'fallback-camera' });
+    return Promise.resolve(controls);
+  };
+  const detected = [];
+
+  const session = createPOSCameraSession(decode, video, 'environment', (barcode) => detected.push(barcode));
+  await session.started;
+
+  assert.equal(attempts, 2);
+  assert.deepEqual(calls[0].video.facingMode, { ideal: 'environment' });
+  assert.deepEqual(calls[1], { audio: false, video: true });
+  assert.deepEqual(detected, ['fallback-camera']);
+  assert.equal(video.srcObject, null);
+});

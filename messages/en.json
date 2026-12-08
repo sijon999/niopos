@@ -384,6 +384,8 @@
     "editCategory": "Edit Category",
     "deleteCategory": "Delete Category",
     "categoryName": "Category Name",
+    "parentCategory": "Main Category",
+    "mainCategory": "Main Category",
     "description": "Description",
     "status": "Status",
     "search": "Search by name...",

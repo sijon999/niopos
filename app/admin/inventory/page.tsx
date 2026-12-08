@@ -319,7 +319,10 @@ export default function InventoryPage() {
         || product.name.toLowerCase().includes(query)
         || (product.sku || '').toLowerCase().includes(query)
         || (product.barcode || '').toLowerCase().includes(query);
-      const matchesCategory = categoryFilter === 'all' || product.category_id === categoryFilter;
+      const matchesCategory = categoryFilter === 'all'
+        || product.category_id === categoryFilter
+        || (categories.find((category) => category.id === categoryFilter)?.parent_id === null
+          && categories.some((category) => category.id === product.category_id && category.parent_id === categoryFilter));
       const stock = Number(product.stock);
       const matchesStock = stockFilter === 'all'
         || (stockFilter === 'out_of_stock' && stock <= 0)
@@ -327,7 +330,7 @@ export default function InventoryPage() {
         || (stockFilter === 'in_stock' && stock > 0 && !(Number(product.min_stock) > 0 && stock <= Number(product.min_stock)));
       return matchesSearch && matchesCategory && matchesStock;
     });
-  }, [products, search, categoryFilter, stockFilter]);
+  }, [products, categories, search, categoryFilter, stockFilter]);
 
   const totalPages = Math.max(1, Math.ceil(filteredProducts.length / PAGE_SIZE));
   const currentPage = Math.min(page, totalPages - 1);
@@ -468,7 +471,16 @@ export default function InventoryPage() {
             </div>
             <select value={categoryFilter} onChange={(event) => { setCategoryFilter(event.target.value); setPage(0); }} className="h-9 rounded-md border border-input bg-background px-3 text-sm">
               <option value="all">{t('inventory.allCategories')}</option>
-              {categories.map((category) => <option key={category.id} value={category.id}>{category.name}</option>)}
+              {categories.filter((category) => !category.parent_id).map((parent) => (
+                <optgroup key={parent.id} label={parent.name}>
+                  <option value={parent.id}>{parent.name}</option>
+                  {categories
+                    .filter((category) => category.parent_id === parent.id)
+                    .map((subcategory) => (
+                      <option key={subcategory.id} value={subcategory.id}>└─ {subcategory.name}</option>
+                    ))}
+                </optgroup>
+              ))}
             </select>
             <select value={stockStatusFilterValue(stockFilter)} onChange={(event) => { setStockFilter(event.target.value as StockFilter); setPage(0); }} className="h-9 rounded-md border border-input bg-background px-3 text-sm">
               <option value="all">{t('inventory.allStockStatuses')}</option>

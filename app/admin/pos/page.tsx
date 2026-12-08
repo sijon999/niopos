@@ -260,6 +260,21 @@ export default function POSPage() {
       setProducts(data || []);
       setProductsLoaded(true);
     };
+    const refreshCustomers = async () => {
+      const { data, error } = await supabase
+        .from('customers')
+        .select('*')
+        .eq('status', 'active')
+        .order('name');
+      if (error) {
+        console.error('[POS] Failed to refresh customers:', error);
+        return;
+      }
+      const refreshedCustomers = (data || []) as Customer[];
+      setCustomers(refreshedCustomers);
+      const selectedCustomerId = usePOSStore.getState().selectedCustomerId;
+      setCustomer(refreshedCustomers.find((customer) => customer.id === selectedCustomerId) || null);
+    };
     const channel = supabase
       .channel('pos-product-stock')
       .on('postgres_changes', { event: '*', schema: 'public', table: 'products' }, () => {
@@ -268,6 +283,9 @@ export default function POSPage() {
           refreshTimeout = null;
           if (document.visibilityState === 'visible') void refreshProducts();
         }, 250);
+      })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'customers' }, () => {
+        if (document.visibilityState === 'visible') void refreshCustomers();
       })
       .subscribe((status) => {
         if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
@@ -359,6 +377,7 @@ export default function POSPage() {
   const afterDiscount = maxExtraDiscount - appliedExtraDiscount - offerDiscount;
   const offerTax = Math.round(Math.max(0, afterDiscount) * (taxRate / 100) * 100) / 100;
   const grandTotal = Math.round((afterDiscount + offerTax) * 100) / 100;
+  const previousDue = selectedCustomer ? Math.max(0, Number(selectedCustomer.total_due || 0)) : 0;
 
   const customerSearchDigits = customerSearch.replace(/\D/g, '');
   const filteredCustomers = customers.filter((customer) => {
@@ -377,9 +396,12 @@ export default function POSPage() {
       p.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
       p.barcode?.includes(searchQuery) ||
       p.sku?.toLowerCase().includes(searchQuery.toLowerCase());
-    const matchesCategory = selectedCategory === 'all' || p.category_id === selectedCategory;
+    const categoryMatches = selectedCategory === 'all'
+      || p.category_id === selectedCategory
+      || (categories.find((category) => category.id === selectedCategory)?.parent_id === null
+        && categories.some((category) => category.id === p.category_id && category.parent_id === selectedCategory));
     const matchesBrand = brandFilter === 'all' || p.brand_id === brandFilter;
-    return matchesSearch && matchesCategory && matchesBrand;
+    return matchesSearch && categoryMatches && matchesBrand;
   });
 
   const processBarcode = useCallback((value: string) => {
@@ -679,7 +701,16 @@ export default function POSPage() {
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           <select value={selectedCategory} onChange={(e) => setSelectedCategory(e.target.value)} className="h-9 min-w-[130px] max-w-full rounded-md border border-input bg-background px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
             <option value="all">{t('pos.allCategories')}</option>
-            {categories.map((cat) => <option key={cat.id} value={cat.id}>{cat.name}</option>)}
+            {categories.filter((category) => !category.parent_id).map((parent) => (
+              <optgroup key={parent.id} label={parent.name}>
+                <option value={parent.id}>{parent.name}</option>
+                {categories
+                  .filter((category) => category.parent_id === parent.id)
+                  .map((subcategory) => (
+                    <option key={subcategory.id} value={subcategory.id}>└─ {subcategory.name}</option>
+                  ))}
+              </optgroup>
+            ))}
           </select>
           <select value={brandFilter} onChange={(e) => setBrandFilter(e.target.value)} className="h-9 min-w-[130px] max-w-full rounded-md border border-input bg-background px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
             <option value="all">{t('pos.allBrands')}</option>
@@ -752,7 +783,11 @@ export default function POSPage() {
               }}>
                 <PopoverTrigger asChild>
                   <Button variant="outline" role="combobox" aria-expanded={customerPickerOpen} className="h-7 min-w-0 flex-1 justify-between px-2 text-xs font-normal">
-                    <span className="truncate">{selectedCustomer ? `${selectedCustomer.name} · ${selectedCustomer.phone || ''}` : t('pos.walkInCustomer')}</span>
+                    <span className="truncate">
+                      {selectedCustomer
+                        ? `${selectedCustomer.name}${selectedCustomer.phone ? ` · ${selectedCustomer.phone}` : ''}${previousDue > 0 ? ` · ${t('customers.totalDue')}: ${currencySymbol}${previousDue.toFixed(2)}` : ''}`
+                        : t('pos.walkInCustomer')}
+                    </span>
                     <ChevronDown className="ml-1 h-3 w-3 shrink-0 opacity-50" />
                   </Button>
                 </PopoverTrigger>
@@ -783,7 +818,14 @@ export default function POSPage() {
                             setCustomerPickerOpen(false);
                           }}
                         >
-                          <span className="truncate">{customer.name} · {customer.phone || ''}</span>
+                          <div className="flex min-w-0 w-full items-center justify-between gap-2">
+                            <span className="truncate">{customer.name} · {customer.phone || ''}</span>
+                            {Number(customer.total_due || 0) > 0 && (
+                              <Badge variant="secondary" className="shrink-0 bg-amber-100 text-[10px] text-amber-700 dark:bg-amber-900/30 dark:text-amber-400">
+                                {t('customers.totalDue')}: {currencySymbol}{Number(customer.total_due).toFixed(2)}
+                              </Badge>
+                            )}
+                          </div>
                         </CommandItem>
                       ))}
                       {customerSearch && filteredCustomers.length === 0 && (
@@ -877,9 +919,42 @@ export default function POSPage() {
                     {/* Per-item discount control */}
                     <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 border-t border-border/60 pt-1">
                       <div className="flex items-center gap-1">
-                        <Button size="icon" variant="outline" className="h-7 w-7" onClick={() => updateQuantity(item.product_id, item.quantity - 1)} aria-label={`Decrease ${item.name} quantity`}><Minus className="h-3.5 w-3.5" /></Button>
-                        <span className="min-w-8 text-center text-sm font-medium">{item.quantity}</span>
-                        <Button size="icon" variant="outline" className="h-7 w-7" onClick={() => updateQuantity(item.product_id, item.quantity + 1)} aria-label={`Increase ${item.name} quantity`}><Plus className="h-3.5 w-3.5" /></Button>
+                        <Button
+                          size="icon"
+                          variant="outline"
+                          className="h-7 w-7"
+                          onClick={() => updateQuantity(item.product_id, item.quantity - 1)}
+                          disabled={item.quantity <= 1}
+                          aria-label={`Decrease ${item.name} quantity`}
+                        >
+                          <Minus className="h-3.5 w-3.5" />
+                        </Button>
+                        <Input
+                          type="number"
+                          min={1}
+                          max={item.stock}
+                          step={1}
+                          value={item.quantity}
+                          onChange={(e) => {
+                            if (e.target.value === '') return;
+                            updateQuantity(item.product_id, Number(e.target.value));
+                          }}
+                          onBlur={(e) => {
+                            updateQuantity(item.product_id, Number(e.target.value));
+                          }}
+                          className="h-7 w-12 px-1 text-center text-sm font-medium"
+                          aria-label={`${item.name} quantity`}
+                        />
+                        <Button
+                          size="icon"
+                          variant="outline"
+                          className="h-7 w-7"
+                          onClick={() => updateQuantity(item.product_id, item.quantity + 1)}
+                          disabled={item.quantity >= item.stock}
+                          aria-label={`Increase ${item.name} quantity`}
+                        >
+                          <Plus className="h-3.5 w-3.5" />
+                        </Button>
                       </div>
                       <div className="flex min-w-0 items-center gap-1">
                         <button
@@ -1016,6 +1091,12 @@ export default function POSPage() {
             </div>
 
             <div className="space-y-2 p-4 bg-muted/50 rounded-lg">
+              {selectedCustomer && previousDue > 0 && (
+                <div className="flex justify-between text-sm">
+                  <span className="text-amber-600 dark:text-amber-400">{t('customers.totalDue')} — {selectedCustomer.name}</span>
+                  <span className="font-medium text-amber-600 dark:text-amber-400">{currencySymbol}{previousDue.toFixed(2)}</span>
+                </div>
+              )}
               <div className="flex justify-between text-sm"><span className="text-muted-foreground">{t('pos.items')}</span><span>{cart.length}</span></div>
               <div className="flex justify-between text-sm"><span className="text-muted-foreground">{t('pos.subtotal')}</span><span>{currencySymbol}{getSubtotal().toFixed(2)}</span></div>
               {appliedExtraDiscount > 0 && (

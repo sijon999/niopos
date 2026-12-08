@@ -33,6 +33,7 @@ export default function CategoriesPage() {
   const [editing, setEditing] = useState<Category | null>(null);
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
+  const [parentId, setParentId] = useState('');
   const [status, setStatus] = useState('active');
   const [saving, setSaving] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<Category | null>(null);
@@ -53,18 +54,36 @@ export default function CategoriesPage() {
   useEffect(() => {
     if (!search) { setFiltered(categories); return; }
     const q = search.toLowerCase();
-    setFiltered(categories.filter((c) => c.name.toLowerCase().includes(q) || c.description?.toLowerCase().includes(q)));
+    setFiltered(categories.filter((c) => {
+      const parentName = categories.find((parent) => parent.id === c.parent_id)?.name || '';
+      return c.name.toLowerCase().includes(q)
+        || c.description?.toLowerCase().includes(q)
+        || parentName.toLowerCase().includes(q);
+    }));
   }, [search, categories]);
+
+  const parentCategories = categories.filter((category) => !category.parent_id);
+  const orderedCategories = [
+    ...parentCategories.flatMap((parent) => [
+      parent,
+      ...categories.filter((category) => category.parent_id === parent.id),
+    ]),
+    ...categories.filter((category) => category.parent_id
+      && !parentCategories.some((parent) => parent.id === category.parent_id)),
+  ];
+  const visibleCategories = search
+    ? filtered
+    : orderedCategories.filter((category) => filtered.some((item) => item.id === category.id));
 
   const openNew = () => {
     setEditing(null);
-    setName(''); setDescription(''); setStatus('active');
+    setName(''); setDescription(''); setParentId(''); setStatus('active');
     setDialogOpen(true);
   };
 
   const openEdit = (cat: Category) => {
     setEditing(cat);
-    setName(cat.name); setDescription(cat.description || ''); setStatus(cat.status);
+    setName(cat.name); setDescription(cat.description || ''); setParentId(cat.parent_id || ''); setStatus(cat.status);
     setDialogOpen(true);
   };
 
@@ -80,7 +99,12 @@ export default function CategoriesPage() {
         action: async () => {
           setSaving(true);
           try {
-            const { error } = await supabase.from('categories').update({ name, description, status }).eq('id', categoryId);
+            const { error } = await supabase.from('categories').update({
+              name,
+              description,
+              parent_id: parentId || null,
+              status,
+            }).eq('id', categoryId);
             if (error) throw error;
             setDialogOpen(false);
             await loadData();
@@ -93,7 +117,12 @@ export default function CategoriesPage() {
     }
 
     setSaving(true);
-    const { error } = await supabase.from('categories').insert({ name, description, status });
+    const { error } = await supabase.from('categories').insert({
+      name,
+      description,
+      parent_id: parentId || null,
+      status,
+    });
     if (error) { toast.error(t('common.createFailed')); setSaving(false); return; }
     toast.success(t('categories.createSuccess'));
     setSaving(false);
@@ -217,7 +246,7 @@ export default function CategoriesPage() {
                   {Array.from({ length: 6 }).map((_, j) => <TableCell key={j}><div className="h-4 bg-muted rounded animate-pulse" /></TableCell>)}
                 </TableRow>
               ))
-            ) : filtered.length === 0 ? (
+            ) : visibleCategories.length === 0 ? (
               <TableRow>
                 <TableCell colSpan={6}>
                   <div className="flex flex-col items-center justify-center py-12 text-muted-foreground">
@@ -227,7 +256,7 @@ export default function CategoriesPage() {
                 </TableCell>
               </TableRow>
             ) : (
-              filtered.map((cat, i) => (
+              visibleCategories.map((cat, i) => (
                 <motion.tr key={cat.id} initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ delay: i * 0.03 }} className="hover:bg-muted/50">
                   <TableCell className="text-muted-foreground">{i + 1}</TableCell>
                   <TableCell className="font-medium">
@@ -235,7 +264,15 @@ export default function CategoriesPage() {
                       <div className="w-8 h-8 rounded-lg bg-indigo-50 dark:bg-indigo-900/20 flex items-center justify-center">
                         <Tags className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
                       </div>
-                      {cat.name}
+                      <div>
+                        {cat.parent_id && <span className="mr-1 text-muted-foreground">└─</span>}
+                        <span>{cat.name}</span>
+                        {cat.parent_id && (
+                          <p className="text-xs text-muted-foreground">
+                            {categories.find((parent) => parent.id === cat.parent_id)?.name}
+                          </p>
+                        )}
+                      </div>
                     </div>
                   </TableCell>
                   <TableCell className="text-sm text-muted-foreground">{cat.description || '-'}</TableCell>
@@ -269,6 +306,21 @@ export default function CategoriesPage() {
             <div className="space-y-2">
               <Label>{t('common.description')}</Label>
               <Input value={description} onChange={(e) => setDescription(e.target.value)} placeholder={t('categories.descriptionPlaceholder')} />
+            </div>
+            <div className="space-y-2">
+              <Label>{t('categories.parentCategory')}</Label>
+              <select
+                value={parentId}
+                onChange={(e) => setParentId(e.target.value)}
+                className="w-full h-10 rounded-md border border-input bg-background px-3 text-sm"
+              >
+                <option value="">— {t('categories.mainCategory')} —</option>
+                {categories
+                  .filter((category) => !category.parent_id && category.id !== editing?.id)
+                  .map((category) => (
+                    <option key={category.id} value={category.id}>{category.name}</option>
+                  ))}
+              </select>
             </div>
             <div className="space-y-2">
               <Label>{t('common.status')}</Label>
@@ -319,10 +371,25 @@ export default function CategoriesPage() {
         templateName="category-import-template.csv"
         fields={[
           { key: 'name', label: t('categories.categoryName'), aliases: ['name', 'category', 'category_name', 'category name', 'ক্যাটাগরি'], required: true },
+          { key: 'parent_name', label: t('categories.parentCategory'), aliases: ['parent', 'parent_category', 'parent category', 'main_category', 'মূল ক্যাটাগরি', 'sub_category'] },
           { key: 'description', label: t('common.description'), aliases: ['description', 'desc', 'বর্ণনা'] },
           { key: 'status', label: t('common.status'), aliases: ['status', 'active', 'স্ট্যাটাস'] },
         ]}
         existingNames={categories.map((item) => item.name)}
+        preparePayload={async (values) => {
+          const parentName = values.parent_name?.trim();
+          const parent = parentName
+            ? categories.find((category) =>
+              !category.parent_id && category.name.trim().toLowerCase() === parentName.toLowerCase())
+            : undefined;
+          if (parentName && !parent) throw new Error(`Parent category not found: ${parentName}`);
+          return {
+            name: values.name,
+            parent_id: parent?.id || null,
+            description: values.description || null,
+            status: values.status || 'active',
+          };
+        }}
         onComplete={loadData}
       />
       {confirmationDialog}
