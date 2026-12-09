@@ -52,6 +52,63 @@ CREATE TRIGGER expense_payment_refresh_totals
   AFTER INSERT OR UPDATE OR DELETE ON public.expense_payments
   FOR EACH ROW EXECUTE FUNCTION public.refresh_expense_payment_totals();
 
+-- The audit trigger is shared by expense and expense_payment tables. Keep each
+-- table's OLD/NEW field access in its own branch to avoid cross-table 42703 errors.
+CREATE OR REPLACE FUNCTION public.write_expense_audit_log()
+RETURNS trigger
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = ''
+SET row_security = off
+AS $$
+DECLARE
+  v_record jsonb;
+  v_store_id uuid;
+  v_expense_id uuid;
+  v_action text;
+BEGIN
+  IF TG_OP = 'DELETE' THEN
+    v_record := to_jsonb(OLD);
+  ELSE
+    v_record := to_jsonb(NEW);
+  END IF;
+
+  v_store_id := (v_record ->> 'store_id')::uuid;
+  v_expense_id := (v_record ->> 'id')::uuid;
+
+  IF TG_TABLE_NAME = 'expense_payments' THEN
+    v_action := 'payment_recorded';
+  ELSIF TG_OP = 'INSERT' THEN
+    v_action := 'created';
+  ELSIF TG_OP = 'DELETE' THEN
+    v_action := 'deleted';
+  ELSIF TG_TABLE_NAME = 'expenses' THEN
+    IF OLD.deleted_at IS NULL AND NEW.deleted_at IS NOT NULL THEN
+      v_action := 'deleted';
+    ELSE
+      v_action := 'updated';
+    END IF;
+  ELSE
+    v_action := 'updated';
+  END IF;
+
+  INSERT INTO public.expense_audit_logs
+    (store_id, expense_id, actor_id, action, before_data, after_data)
+  VALUES (
+    v_store_id,
+    CASE WHEN TG_TABLE_NAME = 'expenses' THEN v_expense_id
+         ELSE (v_record ->> 'expense_id')::uuid END,
+    auth.uid(),
+    v_action,
+    CASE WHEN TG_OP IN ('UPDATE', 'DELETE') THEN to_jsonb(OLD) END,
+    CASE WHEN TG_OP IN ('INSERT', 'UPDATE') THEN to_jsonb(NEW) END
+  );
+  RETURN NULL;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.write_expense_audit_log() FROM PUBLIC, anon, authenticated;
+
 -- Repair existing expenses whose payment rows were inserted before the total trigger ran.
 UPDATE public.expenses AS e
 SET paid_amount = LEAST(
