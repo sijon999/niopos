@@ -234,6 +234,17 @@ function dateInput(date: Date): string {
   return `${year}-${month}-${day}`;
 }
 
+function effectivePaid(expense: ExpenseRow): number {
+  const paymentTotal = (expense.expense_payments || []).reduce(
+    (total, payment) => total + Number(payment.amount || 0),
+    0
+  );
+  return Math.min(
+    Number(expense.total_amount) || 0,
+    Math.max(Number(expense.paid_amount) || 0, paymentTotal)
+  );
+}
+
 function getPeriodRange(period: Exclude<Period, 'all' | 'custom'>): { from: string; to: string } {
   const today = new Date();
   const start = new Date(today.getFullYear(), today.getMonth(), today.getDate());
@@ -264,9 +275,10 @@ function money(value: number): string {
 
 function expenseStatus(expense: ExpenseRow): PaymentStatus {
   if (expense.payment_status === 'cancelled') return 'cancelled';
-  const remaining = Number(expense.total_amount) - Number(expense.paid_amount);
+  const paid = effectivePaid(expense);
+  const remaining = Number(expense.total_amount) - paid;
   if (remaining <= 0) return 'paid';
-  if (Number(expense.paid_amount) > 0) return expense.due_date < dateInput(new Date()) ? 'overdue' : 'partially_paid';
+  if (paid > 0) return expense.due_date < dateInput(new Date()) ? 'overdue' : 'partially_paid';
   return expense.due_date < dateInput(new Date()) ? 'overdue' : 'unpaid';
 }
 
@@ -528,7 +540,7 @@ export default function ExpensesPage() {
     .filter((expense) => expense.date.slice(0, 4) === todayValue.slice(0, 4))
     .reduce((total, expense) => total + Number(expense.total_amount), 0);
   const pendingTotal = periodRows.reduce(
-    (total, expense) => total + Math.max(0, Number(expense.total_amount) - Number(expense.paid_amount)),
+    (total, expense) => total + Math.max(0, Number(expense.total_amount) - effectivePaid(expense)),
     0
   );
   const paidCount = periodRows.filter((expense) => expenseStatus(expense) === 'paid').length;
@@ -765,7 +777,7 @@ export default function ExpensesPage() {
   };
 
   const openPaymentDialog = (expense: ExpenseRow, fullPayment = false) => {
-    const due = Math.max(0, Number(expense.total_amount) - Number(expense.paid_amount));
+    const due = Math.max(0, Number(expense.total_amount) - effectivePaid(expense));
     setPaymentTarget(expense);
     setPaymentForm({
       ...EMPTY_PAYMENT_FORM,
@@ -797,7 +809,7 @@ export default function ExpensesPage() {
     event.preventDefault();
     if (!paymentTarget) return;
     const amount = Number(paymentForm.amount);
-    const due = Number(paymentTarget.total_amount) - Number(paymentTarget.paid_amount);
+    const due = Number(paymentTarget.total_amount) - effectivePaid(paymentTarget);
     if (!Number.isFinite(amount) || amount <= 0 || amount > due) {
       toast.error(`Payment must be greater than zero and no more than the remaining due (${money(due)}).`);
       return;
@@ -846,7 +858,7 @@ export default function ExpensesPage() {
   };
 
   const cancelExpense = async (expense: ExpenseRow) => {
-    if (Number(expense.paid_amount) > 0) {
+    if (effectivePaid(expense) > 0) {
       toast.error('Record a refund before cancelling an expense with payments.');
       return;
     }
@@ -886,8 +898,8 @@ export default function ExpensesPage() {
       Number(expense.tax_amount),
       Number(expense.discount_amount),
       Number(expense.total_amount),
-      Number(expense.paid_amount),
-      Math.max(0, Number(expense.total_amount) - Number(expense.paid_amount)),
+      effectivePaid(expense),
+      Math.max(0, Number(expense.total_amount) - effectivePaid(expense)),
       expense.payment_method || '',
       statusLabel(expenseStatus(expense)),
       expense.created_by || '',
@@ -957,7 +969,7 @@ export default function ExpensesPage() {
       <p>${escapeHtml(expense.description || '')}</p>
       <p>Payee: ${escapeHtml(expense.payee || '-')} · Reference: ${escapeHtml(expense.reference_number || '-')}</p>
       <p class="amount">Total: ${money(Number(expense.total_amount))}</p>
-      <p>Paid: ${money(Number(expense.paid_amount))} · Due: ${money(Math.max(0, Number(expense.total_amount) - Number(expense.paid_amount)))} · ${escapeHtml(statusLabel(expenseStatus(expense)))}</p>
+      <p>Paid: ${money(effectivePaid(expense))} · Due: ${money(Math.max(0, Number(expense.total_amount) - effectivePaid(expense)))} · ${escapeHtml(statusLabel(expenseStatus(expense)))}</p>
       <h2>Payments</h2><table><thead><tr><th>Date</th><th>Method</th><th>Reference</th><th>Amount</th></tr></thead><tbody>${payments || '<tr><td colspan="4">No payments recorded.</td></tr>'}</tbody></table></body></html>`);
     win.document.close();
     win.focus();
@@ -1264,7 +1276,7 @@ export default function ExpensesPage() {
                             </DropdownMenuItem>
                           </>
                         )}
-                        {can('expenses.edit') && status !== 'cancelled' && Number(expense.paid_amount) === 0 && (
+                        {can('expenses.edit') && status !== 'cancelled' && effectivePaid(expense) === 0 && (
                           <DropdownMenuItem onSelect={() => void cancelExpense(expense)}>Cancel expense</DropdownMenuItem>
                         )}
                         {(can('expenses.print') || can('expenses.delete')) && <DropdownMenuSeparator />}
@@ -1455,7 +1467,7 @@ export default function ExpensesPage() {
           </div>
           <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
             <Card className="p-4"><p className="text-xs text-muted-foreground">Total expense</p><p className="mt-1 text-xl font-bold">{money(periodRows.reduce((sum, item) => sum + Number(item.total_amount), 0))}</p></Card>
-            <Card className="p-4"><p className="text-xs text-muted-foreground">Recorded payments</p><p className="mt-1 text-xl font-bold">{money(periodRows.reduce((sum, item) => sum + Number(item.paid_amount), 0))}</p></Card>
+            <Card className="p-4"><p className="text-xs text-muted-foreground">Recorded payments</p><p className="mt-1 text-xl font-bold">{money(periodRows.reduce((sum, item) => sum + effectivePaid(item), 0))}</p></Card>
             <Card className="p-4"><p className="text-xs text-muted-foreground">Remaining due</p><p className="mt-1 text-xl font-bold">{money(pendingTotal)}</p></Card>
             <Card className="p-4"><p className="text-xs text-muted-foreground">Expense count</p><p className="mt-1 text-xl font-bold">{periodRows.length}</p></Card>
           </div>
@@ -1699,11 +1711,11 @@ export default function ExpensesPage() {
           {paymentTarget && <form onSubmit={(event) => void handlePaymentSubmit(event)} className="space-y-4">
             <div className="rounded-lg bg-muted/50 p-3 text-sm">
               <p className="font-medium">{paymentTarget.title}</p>
-              <p className="mt-1 text-muted-foreground">Remaining due: <span className="font-semibold text-foreground">{money(Number(paymentTarget.total_amount) - Number(paymentTarget.paid_amount))}</span></p>
+              <p className="mt-1 text-muted-foreground">Remaining due: <span className="font-semibold text-foreground">{money(Number(paymentTarget.total_amount) - effectivePaid(paymentTarget))}</span></p>
             </div>
             <div className="grid gap-4 sm:grid-cols-2">
               <div className="space-y-2"><Label>Payment date *</Label><Input type="date" required value={paymentForm.payment_date} onChange={(event) => setPaymentForm({ ...paymentForm, payment_date: event.target.value })} /></div>
-              <div className="space-y-2"><Label>Amount *</Label><Input type="number" required min="0.01" max={Number(paymentTarget.total_amount) - Number(paymentTarget.paid_amount)} step="0.01" value={paymentForm.amount} onChange={(event) => setPaymentForm({ ...paymentForm, amount: event.target.value })} /></div>
+              <div className="space-y-2"><Label>Amount *</Label><Input type="number" required min="0.01" max={Number(paymentTarget.total_amount) - effectivePaid(paymentTarget)} step="0.01" value={paymentForm.amount} onChange={(event) => setPaymentForm({ ...paymentForm, amount: event.target.value })} /></div>
               <div className="space-y-2"><Label>Payment method *</Label><select className="h-10 w-full rounded-md border bg-background px-3 text-sm" value={paymentForm.payment_method} onChange={(event) => setPaymentForm({ ...paymentForm, payment_method: event.target.value as PaymentMethod })}>
                 {PAYMENT_METHODS.map((method) => <option key={method.value} value={method.value}>{method.label}</option>)}
               </select></div>
@@ -1734,7 +1746,7 @@ export default function ExpensesPage() {
               <div><p className="text-xs text-muted-foreground">Created by</p><p className="font-mono text-sm">{detailExpense.created_by || '—'}</p></div>
               <div><p className="text-xs text-muted-foreground">Updated by</p><p className="font-mono text-sm">{detailExpense.updated_by || '—'}</p></div>
               <div><p className="text-xs text-muted-foreground">Subtotal / Tax / Discount</p><p className="text-sm">{money(Number(detailExpense.amount))} / {money(Number(detailExpense.tax_amount))} / {money(Number(detailExpense.discount_amount))}</p></div>
-              <div><p className="text-xs text-muted-foreground">Total / Paid / Due</p><p className="text-sm font-semibold">{money(Number(detailExpense.total_amount))} / {money(Number(detailExpense.paid_amount))} / {money(Math.max(0, Number(detailExpense.total_amount) - Number(detailExpense.paid_amount)))}</p></div>
+              <div><p className="text-xs text-muted-foreground">Total / Paid / Due</p><p className="text-sm font-semibold">{money(Number(detailExpense.total_amount))} / {money(effectivePaid(detailExpense))} / {money(Math.max(0, Number(detailExpense.total_amount) - effectivePaid(detailExpense)))}</p></div>
               <div className="sm:col-span-2"><p className="text-xs text-muted-foreground">Description</p><p className="whitespace-pre-wrap text-sm">{detailExpense.description || '—'}</p></div>
               <div className="sm:col-span-2"><p className="text-xs text-muted-foreground">Notes</p><p className="whitespace-pre-wrap text-sm">{detailExpense.notes || '—'}</p></div>
             </div>
