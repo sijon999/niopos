@@ -63,21 +63,44 @@ export default function ShopPage() {
   }, []);
 
   useEffect(() => {
-    async function loadData() {
-      const [prodRes, catRes] = await Promise.all([
-        supabase
-          .from('products')
-          .select('*, brands(name), categories(name)')
-          .eq('status', 'active')
-          .order('name'),
-        supabase.from('categories').select('*').eq('status', 'active').is('parent_id', 'null'),
-      ]);
-      setProducts(prodRes.data || []);
-      setCategories(catRes.data || []);
+    if (isAuthLoading) return;
+    if (!user) {
+      setProducts([]);
+      setCategories([]);
       setLoading(false);
+      return;
     }
-    loadData();
-  }, []);
+
+    let cancelled = false;
+    async function loadData() {
+      try {
+        const [prodRes, catRes] = await Promise.all([
+          supabase
+            .from('products')
+            .select('*, brands(name), categories(name)')
+            .eq('status', 'active')
+            .order('name'),
+          supabase.from('categories').select('*').eq('status', 'active').is('parent_id', 'null'),
+        ]);
+        if (cancelled) return;
+        if (prodRes.error) console.error(`[Catalog] Unable to load products: ${prodRes.error.message}`);
+        if (catRes.error) console.error(`[Catalog] Unable to load categories: ${catRes.error.message}`);
+        setProducts(prodRes.data ?? []);
+        setCategories(catRes.data ?? []);
+      } catch (error) {
+        if (!cancelled) console.error('[Catalog] Unable to load catalog:', error);
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    }
+    setProducts([]);
+    setCategories([]);
+    setLoading(true);
+    void loadData();
+    return () => {
+      cancelled = true;
+    };
+  }, [isAuthLoading, user]);
 
   const filtered = useMemo(() => {
     let result = products.filter((p) => {
