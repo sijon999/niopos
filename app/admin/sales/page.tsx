@@ -238,15 +238,6 @@ export default function SalesPage() {
 
   const totalOrders = filteredSales.length;
 
-  const productDiscounts = useMemo(
-    () =>
-      (detailSale?.sale_items || []).reduce(
-        (sum, item) => sum + Number(item.discount_amount),
-        0
-      ),
-    [detailSale]
-  );
-
   const handlePresetChange = (preset: DatePreset): void => {
     setDatePreset(preset);
     if (preset === 'all') {
@@ -708,9 +699,9 @@ export default function SalesPage() {
                   </span>
                 </div>
                 <div className="flex items-center justify-between text-sm">
-                  <span className="text-muted-foreground">{t('sales.productDiscounts')}</span>
+                  <span className="text-muted-foreground">{t('pos.discount')}</span>
                   <span className="font-medium text-rose-600 dark:text-rose-400">
-                    -{formatMoney(productDiscounts)}
+                    -{formatMoney(Number(detailSale.discount ?? 0))}
                   </span>
                 </div>
                 <div className="flex items-center justify-between text-sm">
