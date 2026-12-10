@@ -7,7 +7,6 @@ import { motion } from 'framer-motion';
 import {
   Search,
   ShoppingCart,
-  Shirt,
   Menu,
   X,
   Star,
@@ -26,6 +25,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
 import { Card } from '@/components/ui/card';
+import { BrandMark } from '@/components/brand-mark';
 import { usePOSStore } from '@/store/pos-store';
 import { useAuth } from '@/components/providers';
 import { supabase } from '@/lib/supabase';
@@ -134,7 +134,7 @@ export default function ShopPage() {
             <div className="flex items-center gap-3">
               <Link href="/" className="flex items-center gap-3">
                 <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-slate-800 to-black flex items-center justify-center shadow-lg shadow-slate-800/30">
-                  <Shirt className="w-5 h-5 text-amber-400" />
+                  <BrandMark className="h-7 w-auto" />
                 </div>
                 <span className="text-xl font-bold font-heading">Nirvul POS</span>
               </Link>
@@ -474,7 +474,7 @@ export default function ShopPage() {
           <div className="flex items-center justify-between flex-wrap gap-4">
             <div className="flex items-center gap-3">
               <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-slate-800 to-black flex items-center justify-center">
-                <Shirt className="w-5 h-5 text-amber-400" />
+                <BrandMark className="h-7 w-auto" />
               </div>
               <span className="text-lg font-bold font-heading">Nirvul POS</span>
             </div>

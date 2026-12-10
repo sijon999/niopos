@@ -30,6 +30,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
 import { Card } from '@/components/ui/card';
+import { BrandMark } from '@/components/brand-mark';
 import { getCartItemId, usePOSStore } from '@/store/pos-store';
 import { useAuth } from '@/components/providers';
 import { supabase } from '@/lib/supabase';
@@ -118,7 +119,7 @@ export default function LandingPage() {
           <div className="flex items-center justify-between h-16">
             <div className="flex items-center gap-3">
               <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-slate-800 to-black flex items-center justify-center shadow-lg shadow-slate-800/30">
-                <Shirt className="w-5 h-5 text-amber-400" />
+                <BrandMark className="h-7 w-auto" />
               </div>
               <span className="text-xl font-bold font-heading">Nirvul POS</span>
             </div>
@@ -564,7 +565,7 @@ export default function LandingPage() {
             <div className="col-span-2">
               <div className="flex items-center gap-3 mb-4">
                 <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-slate-800 to-black flex items-center justify-center">
-                  <Shirt className="w-5 h-5 text-amber-400" />
+                  <BrandMark className="h-7 w-auto" />
                 </div>
                 <span className="text-xl font-bold font-heading">Nirvul POS</span>
               </div>

@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { motion } from 'framer-motion';
-import { Shirt, Mail, Lock, Eye, EyeOff, ArrowRight } from 'lucide-react';
+import { Mail, Lock, Eye, EyeOff, ArrowRight } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -12,6 +12,7 @@ import { Card } from '@/components/ui/card';
 import { toast } from 'sonner';
 import { supabase } from '@/lib/supabase';
 import { loadAuthenticatedProfile } from '@/lib/auth-profile';
+import { BrandMark } from '@/components/brand-mark';
 
 export default function LoginPage() {
   const router = useRouter();
@@ -124,8 +125,8 @@ export default function LoginPage() {
         <div className="absolute bottom-20 left-10 w-96 h-96 bg-amber-300/5 rounded-full blur-3xl" />
         <div className="relative flex flex-col justify-between p-12 text-white">
           <div className="flex items-center gap-3">
-            <div className="w-12 h-12 rounded-xl bg-amber-500/20 backdrop-blur flex items-center justify-center">
-              <Shirt className="w-6 h-6 text-amber-400" />
+            <div className="w-12 h-12 rounded-xl bg-white/10 backdrop-blur flex items-center justify-center">
+              <BrandMark className="h-9 w-auto" />
             </div>
             <span className="text-2xl font-bold font-heading">Nirvul POS</span>
           </div>
@@ -164,7 +165,7 @@ export default function LoginPage() {
         >
           <div className="lg:hidden flex items-center gap-3 mb-8">
             <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-slate-800 to-black flex items-center justify-center">
-              <Shirt className="w-5 h-5 text-amber-400" />
+              <BrandMark className="h-7 w-auto" />
             </div>
             <span className="text-xl font-bold font-heading">Nirvul POS</span>
           </div>

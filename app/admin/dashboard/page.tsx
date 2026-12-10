@@ -12,7 +12,6 @@ import {
   AlertTriangle,
   Receipt,
   CreditCard,
-  Shirt,
   Truck,
   RotateCcw,
   Wallet,
@@ -44,6 +43,7 @@ import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/components/providers';
 import { toast } from 'sonner';
 import { useTranslation } from '@/hooks/use-translation';
+import { BrandMark } from '@/components/brand-mark';
 
 const fmt = (n: number) => `৳${n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
@@ -644,7 +644,7 @@ export default function DashboardPage() {
         <div className="relative flex items-center justify-between flex-wrap gap-4">
           <div>
             <div className="flex items-center gap-2 mb-2">
-              <Shirt className="w-5 h-5 text-amber-400" />
+              <BrandMark className="h-6 w-auto" />
               <span className="text-amber-400 text-sm font-medium">Nirvul POS</span>
             </div>
             <h2 className="text-2xl font-bold font-heading text-white mb-1">
