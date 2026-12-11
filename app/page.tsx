@@ -30,6 +30,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
 import { Card } from '@/components/ui/card';
+import { BrandMark } from '@/components/brand-mark';
 import { getCartItemId, usePOSStore } from '@/store/pos-store';
 import { useAuth } from '@/components/providers';
 import { supabase } from '@/lib/supabase';
@@ -51,22 +52,45 @@ export default function LandingPage() {
   const { user, isLoading: isAuthLoading } = useAuth();
 
   useEffect(() => {
-    async function loadData() {
-      const [prodRes, catRes] = await Promise.all([
-        supabase
-          .from('products')
-          .select('*, brands(name), categories(name)')
-          .eq('status', 'active')
-          .order('created_at', { ascending: false })
-          .limit(8),
-        supabase.from('categories').select('*').eq('status', 'active').is('parent_id', 'null'),
-      ]);
-      setProducts(prodRes.data || []);
-      setCategories(catRes.data || []);
+    if (isAuthLoading) return;
+    if (!user) {
+      setProducts([]);
+      setCategories([]);
       setLoading(false);
+      return;
     }
-    loadData();
-  }, []);
+
+    let cancelled = false;
+    async function loadData() {
+      try {
+        const [prodRes, catRes] = await Promise.all([
+          supabase
+            .from('products')
+            .select('*, brands(name), categories(name)')
+            .eq('status', 'active')
+            .order('created_at', { ascending: false })
+            .limit(8),
+          supabase.from('categories').select('*').eq('status', 'active').is('parent_id', 'null'),
+        ]);
+        if (cancelled) return;
+        if (prodRes.error) console.error(`[Catalog] Unable to load products: ${prodRes.error.message}`);
+        if (catRes.error) console.error(`[Catalog] Unable to load categories: ${catRes.error.message}`);
+        setProducts(prodRes.data ?? []);
+        setCategories(catRes.data ?? []);
+      } catch (error) {
+        if (!cancelled) console.error('[Catalog] Unable to load catalog:', error);
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    }
+    setProducts([]);
+    setCategories([]);
+    setLoading(true);
+    void loadData();
+    return () => {
+      cancelled = true;
+    };
+  }, [isAuthLoading, user]);
 
   useEffect(() => {
     const timer = setInterval(() => {
@@ -118,7 +142,7 @@ export default function LandingPage() {
           <div className="flex items-center justify-between h-16">
             <div className="flex items-center gap-3">
               <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-slate-800 to-black flex items-center justify-center shadow-lg shadow-slate-800/30">
-                <Shirt className="w-5 h-5 text-amber-400" />
+                <BrandMark className="h-7 w-auto" />
               </div>
               <span className="text-xl font-bold font-heading">Nirvul POS</span>
             </div>
@@ -564,7 +588,7 @@ export default function LandingPage() {
             <div className="col-span-2">
               <div className="flex items-center gap-3 mb-4">
                 <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-slate-800 to-black flex items-center justify-center">
-                  <Shirt className="w-5 h-5 text-amber-400" />
+                  <BrandMark className="h-7 w-auto" />
                 </div>
                 <span className="text-xl font-bold font-heading">Nirvul POS</span>
               </div>

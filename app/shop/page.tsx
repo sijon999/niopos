@@ -7,7 +7,6 @@ import { motion } from 'framer-motion';
 import {
   Search,
   ShoppingCart,
-  Shirt,
   Menu,
   X,
   Star,
@@ -26,6 +25,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
 import { Card } from '@/components/ui/card';
+import { BrandMark } from '@/components/brand-mark';
 import { usePOSStore } from '@/store/pos-store';
 import { useAuth } from '@/components/providers';
 import { supabase } from '@/lib/supabase';
@@ -63,21 +63,44 @@ export default function ShopPage() {
   }, []);
 
   useEffect(() => {
-    async function loadData() {
-      const [prodRes, catRes] = await Promise.all([
-        supabase
-          .from('products')
-          .select('*, brands(name), categories(name)')
-          .eq('status', 'active')
-          .order('name'),
-        supabase.from('categories').select('*').eq('status', 'active').is('parent_id', 'null'),
-      ]);
-      setProducts(prodRes.data || []);
-      setCategories(catRes.data || []);
+    if (isAuthLoading) return;
+    if (!user) {
+      setProducts([]);
+      setCategories([]);
       setLoading(false);
+      return;
     }
-    loadData();
-  }, []);
+
+    let cancelled = false;
+    async function loadData() {
+      try {
+        const [prodRes, catRes] = await Promise.all([
+          supabase
+            .from('products')
+            .select('*, brands(name), categories(name)')
+            .eq('status', 'active')
+            .order('name'),
+          supabase.from('categories').select('*').eq('status', 'active').is('parent_id', 'null'),
+        ]);
+        if (cancelled) return;
+        if (prodRes.error) console.error(`[Catalog] Unable to load products: ${prodRes.error.message}`);
+        if (catRes.error) console.error(`[Catalog] Unable to load categories: ${catRes.error.message}`);
+        setProducts(prodRes.data ?? []);
+        setCategories(catRes.data ?? []);
+      } catch (error) {
+        if (!cancelled) console.error('[Catalog] Unable to load catalog:', error);
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    }
+    setProducts([]);
+    setCategories([]);
+    setLoading(true);
+    void loadData();
+    return () => {
+      cancelled = true;
+    };
+  }, [isAuthLoading, user]);
 
   const filtered = useMemo(() => {
     let result = products.filter((p) => {
@@ -134,7 +157,7 @@ export default function ShopPage() {
             <div className="flex items-center gap-3">
               <Link href="/" className="flex items-center gap-3">
                 <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-slate-800 to-black flex items-center justify-center shadow-lg shadow-slate-800/30">
-                  <Shirt className="w-5 h-5 text-amber-400" />
+                  <BrandMark className="h-7 w-auto" />
                 </div>
                 <span className="text-xl font-bold font-heading">Nirvul POS</span>
               </Link>
@@ -474,7 +497,7 @@ export default function ShopPage() {
           <div className="flex items-center justify-between flex-wrap gap-4">
             <div className="flex items-center gap-3">
               <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-slate-800 to-black flex items-center justify-center">
-                <Shirt className="w-5 h-5 text-amber-400" />
+                <BrandMark className="h-7 w-auto" />
               </div>
               <span className="text-lg font-bold font-heading">Nirvul POS</span>
             </div>

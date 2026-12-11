@@ -173,7 +173,11 @@ function getHistoryLoadError(error: unknown, rpcName: string, t: (key: string) =
   return t('stockAdjustments.loadFailed');
 }
 
-export default function AdjustmentManager({ onAdjusted }: { onAdjusted: () => Promise<void> }) {
+export default function AdjustmentManager({
+  onAdjusted = async () => undefined,
+}: {
+  onAdjusted?: () => Promise<void>;
+}) {
   const { t, locale } = useTranslation();
   const { confirmAction, dialog: confirmationDialog } = useConfirmation();
   const [products, setProducts] = useState<ProductOption[]>([]);

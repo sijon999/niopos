@@ -41,6 +41,7 @@ import { supabase } from '@/lib/supabase';
 import { useTranslation } from '@/hooks/use-translation';
 import type { Locale } from '@/store/i18n-store';
 import { toast } from 'sonner';
+import { BrandMark } from '@/components/brand-mark';
 
 const routePermission = (pathname: string): string | null => {
   const routes: [string, string][] = [
@@ -385,7 +386,7 @@ export default function AdminLayout({
             }`}
           >
             <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-slate-800 to-black flex items-center justify-center shadow-lg shadow-slate-800/20">
-              <Shirt className="w-5 h-5 text-amber-400" />
+              <BrandMark className="h-7 w-auto" />
             </div>
             <div className={`overflow-hidden whitespace-nowrap transition-[max-width,opacity] duration-200 ease-in-out ${
               sidebarCollapsed ? 'lg:max-w-0 lg:opacity-0' : 'max-w-40 opacity-100'

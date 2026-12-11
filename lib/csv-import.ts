@@ -2,6 +2,7 @@ import type { Category, Brand, Unit } from '@/types';
 import { isValidProductName } from '@/lib/product-name';
 import { isValidProductBarcode } from '@/lib/barcode-utils';
 import { escapeCsvCell } from '@/lib/safe-export';
+import { parseQuantity } from '@/lib/csv-import-quantity';
 export { CsvParseError, parseCSV } from '@/lib/csv-parser';
 
 export type ImportField =
@@ -26,13 +27,13 @@ export const FIELD_DEFINITIONS: FieldDef[] = [
   { key: 'product_type', label: 'Product Type', required: false, aliases: ['type', 'product_type', 'product type', 'টাইপ'] },
   { key: 'brand', label: 'Brand', required: false, aliases: ['brand', 'brand_name', 'brand name', 'ব্র্যান্ড'] },
   { key: 'category', label: 'Category', required: false, aliases: ['category', 'category_name', 'category name', 'ক্যাটাগরি'] },
-  { key: 'unit', label: 'Unit', required: false, aliases: ['unit', 'unit_name', 'unit name', 'ইউনিট', 'পরিমাণ'] },
+  { key: 'unit', label: 'Unit', required: false, aliases: ['unit', 'unit_name', 'unit name', 'ইউনিট'] },
   { key: 'cost_price', label: 'Purchase Price', required: false, numeric: true, aliases: ['purchase_price', 'cost_price', 'purchase price', 'ক্রয় মূল্য'] },
   { key: 'selling_price', label: 'Selling Price', required: false, numeric: true, aliases: ['selling_price', 'sale_price', 'price', 'selling price', 'বিক্রয় মূল্য'] },
   { key: 'wholesale_price', label: 'Wholesale Price', required: false, numeric: true, aliases: ['wholesale_price', 'wholesale price', 'পাইকারি মূল্য'] },
   { key: 'discount_price', label: 'Discount Price', required: false, numeric: true, aliases: ['discount', 'discount_price', 'discount price'] },
-  { key: 'stock', label: 'Stock', required: false, numeric: true, aliases: ['stock', 'quantity', 'qty', 'opening_stock', 'স্টক'] },
-  { key: 'min_stock', label: 'Minimum Stock', required: false, numeric: true, aliases: ['min_stock', 'minimum_stock', 'alert_limit', 'minimum stock', 'অ্যালার্ট লিমিট'] },
+  { key: 'stock', label: 'Stock', required: false, numeric: true, aliases: ['stock', 'quantity', 'qty', 'opening_stock', 'স্টক', 'পরিমাণ'] },
+  { key: 'min_stock', label: 'Minimum Stock', required: false, numeric: true, aliases: ['min_stock', 'minimum_stock', 'alert_limit', 'minimum stock', 'alert limit', 'অ্যালার্ট লিমিট'] },
   { key: 'tax_rate', label: 'Tax Rate', required: false, numeric: true, aliases: ['tax_rate', 'tax', 'vat', 'tax/vat', 'ট্যাক্স'] },
   { key: 'warehouse', label: 'Warehouse', required: false, aliases: ['warehouse', 'store', 'warehouse/store', 'ওয়্যারহাউস'] },
   { key: 'rack_shelf', label: 'Rack/Shelf', required: false, aliases: ['rack_shelf', 'rack', 'shelf', 'rack/shelf', 'র্যাক'] },
@@ -214,22 +215,27 @@ export function validateRows(
       hasError = true;
     }
 
-    if (m.stock && !isNumeric(m.stock)) {
+    if (m.stock && !parseQuantity(m.stock)) {
       errors.push({ row: row.rowIndex, field: 'stock', message: 'csvImport.errors.stockInvalid', productName: m.name, productCode: m.product_code });
       hasError = true;
     }
 
-    if (m.min_stock && !isNumeric(m.min_stock)) {
+    if (m.min_stock && !parseQuantity(m.min_stock)) {
       errors.push({ row: row.rowIndex, field: 'min_stock', message: 'csvImport.errors.minimumStockInvalid', productName: m.name, productCode: m.product_code });
       hasError = true;
-    } else if (m.min_stock && Number(m.min_stock) < 0) {
+    } else if (m.min_stock && (parseQuantity(m.min_stock)?.value ?? 0) < 0) {
       errors.push({ row: row.rowIndex, field: 'min_stock', message: 'csvImport.errors.minimumStockNegative', productName: m.name, productCode: m.product_code });
       hasError = true;
     }
 
     const barcode = m.barcode?.trim();
+    const hasExistingIdentifier = mode === 'update' && (
+      Boolean(m.product_code && existingCodes.has(m.product_code.toLowerCase()))
+      || Boolean(m.sku && existingSkus.has(m.sku.toLowerCase()))
+      || Boolean(barcode && existingBarcodes.has(barcode.toLowerCase()))
+    );
     if (barcode && !isValidProductBarcode(barcode)
-      && !(mode === 'update' && existingBarcodes.has(barcode.toLowerCase()))) {
+      && !hasExistingIdentifier) {
       errors.push({ row: row.rowIndex, field: 'barcode', message: 'csvImport.errors.barcodeInvalid', productName: m.name, productCode: m.product_code });
       hasError = true;
     }
@@ -365,6 +371,7 @@ export function rowToProductData(
   refs: ResolvedRefs
 ): Record<string, any> {
   const m = row.mapped;
+  const stock = parseQuantity(m.stock || '');
   const data: Record<string, any> = {
     name: (m.name || '').trim(),
     product_code: m.product_code?.trim() || null,
@@ -374,7 +381,11 @@ export function rowToProductData(
     product_type: (m.product_type?.trim() || 'simple').toLowerCase() === 'variant' ? 'variant' : 'simple',
     brand_id: m.brand ? refs.brands.get(m.brand.toLowerCase().trim()) || null : null,
     category_id: m.category ? refs.categories.get(m.category.toLowerCase().trim()) || null : null,
-    unit: m.unit ? refs.units.get(m.unit.toLowerCase().trim()) || 'Pc(s)' : 'Pc(s)',
+    unit: m.unit
+      ? refs.units.get(m.unit.toLowerCase().trim()) || 'Pc(s)'
+      : stock?.unit
+        ? refs.units.get(stock.unit.toLowerCase()) || stock.unit
+        : 'Pc(s)',
     description: m.description?.trim() || null,
     short_description: m.short_description?.trim() || null,
     product_notes: null,
@@ -384,8 +395,8 @@ export function rowToProductData(
     discount_price: m.discount_price ? Number(m.discount_price) || null : null,
     tax_rate: m.tax_rate ? Number(m.tax_rate) || 0 : 0,
     tax_type: 'exclusive',
-    stock: m.stock ? Number(m.stock) || 0 : 0,
-    min_stock: m.min_stock ? Number(m.min_stock) : 0,
+    stock: stock?.value || 0,
+    min_stock: parseQuantity(m.min_stock)?.value || 0,
     warehouse: m.warehouse?.trim() || null,
     rack_shelf: m.rack_shelf?.trim() || null,
     image_url: null,

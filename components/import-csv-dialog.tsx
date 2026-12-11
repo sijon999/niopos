@@ -232,12 +232,20 @@ export function ImportCSVDialog({
     };
     const updateExistingProduct = async (
       row: ParsedRow,
-      existing: Pick<Product, 'id' | 'stock' | 'cost_price' | 'unit'>,
+      existing: Pick<Product, 'id' | 'stock' | 'cost_price' | 'unit' | 'is_deleted'>,
       currentStock = Number(existing.stock || 0)
     ) => {
       const data = rowToProductData(row, refs);
       const requestedStock = Number(data.stock || 0);
       const stockDifference = requestedStock - currentStock;
+
+      if (existing.is_deleted && data.status === 'active') {
+        const { error } = await supabase
+          .from('products')
+          .update({ is_deleted: false })
+          .eq('id', existing.id);
+        if (error) throw error;
+      }
 
       if (stockDifference !== 0) {
         const { error } = await supabase.rpc('perform_stock_adjustment', {
@@ -264,6 +272,7 @@ export function ImportCSVDialog({
         barcode: ignoredBarcode,
         ...updateData
       } = data;
+      updateData.is_deleted = data.status === 'active' ? false : existing.is_deleted;
       void ignoredStock;
       void ignoredProductCode;
       void ignoredSku;
@@ -335,7 +344,7 @@ export function ImportCSVDialog({
               for (const [field, value] of matchFields) {
                 const { data: existing, error: lookupError } = await supabase
                   .from('products')
-                  .select('id, stock, cost_price, unit')
+                  .select('id, stock, cost_price, unit, is_deleted')
                   .eq(field, value)
                   .maybeSingle();
 

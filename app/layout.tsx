@@ -20,6 +20,9 @@ export const metadata: Metadata = {
   description:
     'Complete point of sale and inventory management system for clothing stores. Manage products, track inventory, process sales, and analyze your business.',
   keywords: ['clothing POS', 'fashion POS', 'inventory management', 'point of sale', 'retail'],
+  icons: {
+    icon: '/brand/royal-it-mark.png',
+  },
 };
 
 export default function RootLayout({
