@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { CsvParseError, parseCSV } from '../lib/csv-parser.ts';
+import { parseQuantity } from '../lib/csv-import-quantity.ts';
 import { hasMissingRequiredCsvValues } from '../lib/csv-validation.ts';
 
 test('parses quoted commas, escaped quotes, and embedded newlines', () => {
@@ -19,4 +20,10 @@ test('rejects import rows missing a required mapped value', () => {
 
   assert.equal(hasMissingRequiredCsvValues(fields, { name: 'Kilogram', short_name: '' }), true);
   assert.equal(hasMissingRequiredCsvValues(fields, { name: 'Kilogram', short_name: 'kg' }), false);
+});
+
+test('parses quantities with optional unit suffixes for legacy exports', () => {
+  assert.deepEqual(parseQuantity('12 Pc(s)'), { value: 12, unit: 'Pc(s)' });
+  assert.deepEqual(parseQuantity('2.5'), { value: 2.5, unit: undefined });
+  assert.equal(parseQuantity('12units'), null);
 });

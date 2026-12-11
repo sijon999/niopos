@@ -566,7 +566,7 @@ export default function ProductsPage() {
   const exportCSV = () => {
     const headers = [
       t('common.name'), t('products.productCode'), t('products.sku'), t('products.barcode'),
-      t('products.type'), t('products.brand'), t('products.category'), t('common.quantity'),
+      t('products.type'), t('products.brand'), t('products.category'), t('common.quantity'), t('products.unit'),
       t('products.alertLimit'),
       ...(canViewPurchasePrice ? [t('products.purchasePrice')] : []),
       t('products.sellingPrice'),
@@ -574,7 +574,7 @@ export default function ProductsPage() {
     const rows = filtered.map((p) => [
       p.name, p.product_code || '', p.sku || '', p.barcode || '',
       p.product_type || 'simple', p.brands?.name || '', p.categories?.name || '',
-      `${p.stock} ${p.unit}`, `${p.min_stock} ${p.unit}`,
+      p.stock, p.unit, p.min_stock,
       ...(canViewPurchasePrice ? [p.cost_price] : []),
       p.selling_price,
     ]);
@@ -590,7 +590,7 @@ export default function ProductsPage() {
   const exportExcel = () => {
     const headers = [
       t('common.name'), t('products.productCode'), t('products.sku'), t('products.barcode'),
-      t('products.type'), t('products.brand'), t('products.category'), t('common.quantity'),
+      t('products.type'), t('products.brand'), t('products.category'), t('common.quantity'), t('products.unit'),
       t('products.alertLimit'),
       ...(canViewPurchasePrice ? [t('products.purchasePrice')] : []),
       t('products.sellingPrice'),
@@ -598,7 +598,7 @@ export default function ProductsPage() {
     const rows = filtered.map((p) => [
       p.name, p.product_code || '', p.sku || '', p.barcode || '',
       p.product_type || 'simple', p.brands?.name || '', p.categories?.name || '',
-      `${p.stock} ${p.unit}`, `${p.min_stock} ${p.unit}`,
+      p.stock, p.unit, p.min_stock,
       ...(canViewPurchasePrice ? [p.cost_price] : []),
       p.selling_price,
     ]);
